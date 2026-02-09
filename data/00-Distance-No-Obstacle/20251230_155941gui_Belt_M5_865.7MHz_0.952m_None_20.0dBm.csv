@@ -1,0 +1,2 @@
+n_group,eventNum,peakRssi,phase,channel,pos_x,pos_y,pos_z,depth,angle_rx,angle_ry,angle_rz,angle_tx,angle_ty,angle_tz,moist,antenna,reads,idHex,format,PC,CRC,MAC,hostName,time_reader,type,power,power2,tag,obs,cmd,cmd_issued,cmd_received
+991,	661645,	-62,	-115.3709487915,	866.9,	0,	0.952,	0,	0,	0,	0,	0,	180,	180,	180,	0,	1,	1,	e2001036990f0088254013fe,	epc,	3000,	d565,	C4:7D:CC:73:CC:B2,	FX750073CCB2,	1767106775.445,	SIMPLE,	20,	20,	Belt_M5,	None,	start,	6652259.8209173,	6652261.398108

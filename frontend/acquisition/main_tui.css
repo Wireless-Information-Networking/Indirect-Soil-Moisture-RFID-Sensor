@@ -1,0 +1,52 @@
+RichLog {
+    /* width: 120;
+    height: 60%; */
+    min-height: 1;
+}
+
+NumberInput {
+    width: 15;
+    min-height: 4;
+}
+
+Input {
+    width: 12;
+    height: 3;
+}
+
+Label {
+    width: 12;
+    height: 1;
+    content-align: center middle;
+}
+
+.small_button {
+    width: auto;
+    min-width: 1;
+    height: 1;
+    border-top: none;
+    border-bottom: none;
+}
+
+.enter_button {
+    align: right middle;
+    min-width: 1;
+    height: 1;
+    border-top: none;
+    border-bottom: none;
+}
+
+.disabled {
+    display: none;
+}
+
+#main {
+    /* width: 120;
+    height: 30%; */
+    min-height: 9;
+    padding: 0 0 0 0;
+}
+
+#controls {
+    padding: 1 2 0 0
+}

@@ -652,7 +652,7 @@ def posterior_predictive_stage2_direct(df, guide, mapping, *, ns=500):
         sigma_rx = tr.nodes['sigma_rx']['value']
         
         # Get direct delta_alpha estimates
-        da = tr.nodes['delta_alpha_direct']['value']  # This is the key change!
+        da = tr.nodes['delta_alpha']['value']  # Change this line!
         
         G_TX = tr.nodes['G_TX']['value']
         C_TX = tr.nodes['C_TX']['value'] 
@@ -774,7 +774,7 @@ def plot_training_curve(losses, out_path, phase_ranges=None, smoothing_window=10
         for ph in phase_ranges:
             if ph['start_step']>1: plt.axvline(ph['start_step'], linestyle='--', linewidth=1.0, alpha=0.45)
             plt.text(ph['start_step'], ymin, ph['name'], rotation=90, fontsize=8, va='bottom', ha='left')
-    plt.xlabel('SVI step'); plt.ylabel('ELBO loss'); plt.title('Stage-2 Direct Δα Training Curve'); plt.grid(True,alpha=0.25); plt.legend(); _savefig(out_path)
+    plt.xlabel('SVI step'); plt.ylabel('ELBO loss'); plt.title(r'Stage-2 Direct $\Delta \alpha$ Training Curve'); plt.grid(True,alpha=0.25); plt.legend(); _savefig(out_path)
 
 def plot_delta_alpha_vs_vwc_direct(ppc, out_path, max_points_scatter=4000):
     """Plot direct delta-alpha estimates vs VWC."""
@@ -787,9 +787,9 @@ def plot_delta_alpha_vs_vwc_direct(ppc, out_path, max_points_scatter=4000):
     n=len(v); ii=np.linspace(0,n-1,min(n,max_points_scatter)).astype(int)
     
     plt.figure(figsize=(9,5.2))
-    plt.scatter(v[ii],m[ii],s=10,alpha=0.35,label='Direct Δα estimates')
-    plt.fill_between(vs,ls,hs,alpha=0.18,label='95% credible band')
-    plt.plot(vs,ms,linewidth=2.0,label='Mean Δα(VWC)')
+    plt.scatter(v[ii],m[ii],s=10,alpha=0.35,label=r'Direct $\Delta \alpha$ estimates')
+    plt.fill_between(vs,ls,hs,alpha=0.18,label=r'95\% credible band')
+    plt.plot(vs,ms,linewidth=2.0,label=r'Mean $\Delta \alpha (VWC)$')
     plt.xlabel('Observed VWC (fraction)')
     plt.ylabel(r'$\Delta \alpha$ [Np/m] (Direct Estimates)')
     plt.title(r'Direct Moisture-Induced Attenuation: $\Delta \alpha$ vs VWC')
@@ -806,14 +806,14 @@ def plot_posterior_predictive_vs_distance(ppc, out_path, color_by=None, max_poin
     plt.figure(figsize=(9.5,5.6))
     if color_by and color_by in df_use.columns: plt.scatter(D[ii], y_true[ii], c=df_use[color_by].values[ii], s=10, alpha=0.35, label=f'Observed RSSI (colored by {color_by})')
     else: plt.scatter(D[ii], y_true[ii], s=10, alpha=0.35, label='Observed RSSI')
-    plt.fill_between(Ds, y_lo[idx], y_hi[idx], alpha=0.18, label='Posterior predictive 95% CI (RSSI)'); plt.plot(Ds,y_mean[idx],linewidth=2.0,label='Posterior predictive mean (RSSI)')
-    plt.fill_between(Ds, mu_lo[idx], mu_hi[idx], alpha=0.12, label='Posterior 95% CI (mu_wet)'); plt.plot(Ds,mu_mean[idx],linewidth=1.6,linestyle='--',label='Posterior mean (mu_wet)')
-    plt.xlabel('Distance D [m]'); plt.ylabel('RSSI [dBm]'); plt.title('Stage-2 Direct Δα: RSSI vs Distance'); plt.grid(True,alpha=0.25); plt.legend(fontsize=9); _savefig(out_path)
+    plt.fill_between(Ds, y_lo[idx], y_hi[idx], alpha=0.18, label=r'Posterior predictive 95\% CI (RSSI)'); plt.plot(Ds,y_mean[idx],linewidth=2.0,label='Posterior predictive mean (RSSI)')
+    plt.fill_between(Ds, mu_lo[idx], mu_hi[idx], alpha=0.12, label=r'Posterior 95\% CI ($\mu_{wet}$)'); plt.plot(Ds,mu_mean[idx],linewidth=1.6,linestyle='--',label=r'Posterior mean ($\mu_{wet}$)')
+    plt.xlabel('Distance D [m]'); plt.ylabel('RSSI [dBm]'); plt.title(r'Stage-2 Direct $\Delta \alpha$: RSSI vs Distance'); plt.grid(True,alpha=0.25); plt.legend(fontsize=9); _savefig(out_path)
 
 def plot_residuals_vs_distance(ppc, out_path):
     y=ppc['tensors'][0].detach().cpu().numpy(); D=ppc['tensors'][3].detach().cpu().numpy(); yp=ppc['y_mean'].detach().cpu().numpy(); r=y-yp
     plt.figure(figsize=(9,4.8)); plt.scatter(D,r,s=10,alpha=0.35); plt.axhline(0.0, linestyle='--', linewidth=1.2)
-    plt.xlabel('Distance D [m]'); plt.ylabel('Residual [dB] = RSSI_obs - RSSI_pred_mean'); plt.title('Residuals vs distance (Direct Δα)'); plt.grid(True,alpha=0.25); _savefig(out_path)
+    plt.xlabel('Distance D [m]'); plt.ylabel('Residual [dB] = RSSI_obs - RSSI_pred_mean'); plt.title(r'Residuals vs distance (Direct $\mu_{wet}$)'); plt.grid(True,alpha=0.25); _savefig(out_path)
 
 def plot_method_comparison_metrics(svi_metrics, mcmc_metrics, out_path):
     """Plot comparison of key metrics between SVI and MCMC."""
@@ -855,7 +855,7 @@ def plot_prediction_comparison(y_true, svi_pred, mcmc_pred, out_path):
     ax1.plot(lims, lims, 'r--', linewidth=2)
     ax1.set_xlabel('True RSSI [dBm]')
     ax1.set_ylabel('Predicted RSSI [dBm]')
-    ax1.set_title('SVI Predictions (Direct Δα)')
+    ax1.set_title(r'SVI Predictions (Direct $\mu_{wet}$)')
     ax1.grid(True, alpha=0.3)
     
     # MCMC predictions  
@@ -863,7 +863,7 @@ def plot_prediction_comparison(y_true, svi_pred, mcmc_pred, out_path):
     ax2.plot(lims, lims, 'r--', linewidth=2)
     ax2.set_xlabel('True RSSI [dBm]')
     ax2.set_ylabel('Predicted RSSI [dBm]')
-    ax2.set_title('MCMC Predictions (Direct Δα)')
+    ax2.set_title(r'MCMC Predictions (Direct $\mu_{wet}$)')
     ax2.grid(True, alpha=0.3)
     
     plt.tight_layout()
@@ -931,7 +931,7 @@ def plot_posterior_summary_errorbars(samples_np, out_path):
     if not rows: return
     names=[r[0] for r in rows]; means=np.array([r[1] for r in rows]); stds=np.array([r[2] for r in rows]); y=np.arange(len(names))
     plt.figure(figsize=(8.5,max(4.0,0.42*len(names)+1.2))); plt.errorbar(means,y,xerr=2.0*stds,fmt='o',capsize=3); plt.yticks(y,names)
-    plt.xlabel(r'Posterior mean $\pm $ 2 $\sigma$'); plt.ylabel('Parameter'); plt.title('Posterior summary (Direct Δα Parameters)'); plt.grid(True,axis='x',alpha=0.25); _savefig(out_path)
+    plt.xlabel(r'Posterior mean $\pm $ 2 $\sigma$'); plt.ylabel('Parameter'); plt.title(r'Posterior summary (Direct $\mu_{wet}$ Parameters)'); plt.grid(True,axis='x',alpha=0.25); _savefig(out_path)
 
 def plot_delta_alpha_prior_vs_posterior(guide, model_closure, ns=3000, out_path=None):
     """Plot prior vs posterior for delta_alpha parameter."""

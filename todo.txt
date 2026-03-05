@@ -1,10 +1,6 @@
-2. Performance and uncertainty metrics for both regressions
-
 3. Comment and format code correctly
 
 4 . Differential Model
-
-5. MCMC comparison (across both regressions)
 
 6. model for VWC from delta alpha
 

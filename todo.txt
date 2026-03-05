@@ -1,10 +1,8 @@
-1. Regression 2 Plots (all posteriors)
-
 2. Performance and uncertainty metrics for both regressions
 
 3. Comment and format code correctly
 
-4. Differential Model
+4 . Differential Model
 
 5. MCMC comparison (across both regressions)
 

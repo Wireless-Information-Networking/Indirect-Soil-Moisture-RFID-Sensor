@@ -41,6 +41,11 @@ from   pyro.optim           import ClippedAdam                                  
 from   pyro.infer           import Predictive                                   # Posterior sampling helper.                          #
 from   pyro.infer.autoguide import AutoNormal                                   # AutoNormal guide.                                   #
 import matplotlib.pyplot   as plt                                               # Plotting (figures saved to disk).                   #
+from pyro.infer import MCMC, NUTS
+from pyro.infer.mcmc.util import initialize_model
+import time
+# Add these imports after the existing ones
+from scipy.stats import norm, halfnorm, gaussian_kde, kstest
 # =================================================================================================================================== #
 
 import sys
@@ -617,6 +622,9 @@ def fit_stage1_dry(df: pd.DataFrame,
         - tensors
         - train_info (loss curve + schedule used)
     """
+    # Start timing
+    start_time = time.time()
+
     if clear_params:
         pyro.set_rng_seed(seed)
         pyro.clear_param_store()
@@ -658,6 +666,9 @@ def fit_stage1_dry(df: pd.DataFrame,
     phase_ranges = []
     global_step0 = 0
 
+    # Training start time
+    training_start = time.time()
+
     for ph in schedule:
         if verbose:
             print("\n" + "-" * 120)
@@ -679,6 +690,11 @@ def fit_stage1_dry(df: pd.DataFrame,
             "steps": ph["steps"],
         })
         global_step0 += len(phase_losses)
+
+    # End timing
+    end_time = time.time()
+    training_time = end_time - training_start
+    total_time = end_time - start_time
 
     mapping = dict(
         tx=meta["tx_map"],
@@ -704,14 +720,305 @@ def fit_stage1_dry(df: pd.DataFrame,
         phase_ranges=phase_ranges,
         total_steps=len(all_losses),
         final_loss=(all_losses[-1] if len(all_losses) > 0 else None),
+        # Add timing info
+        timing={
+            "total_time": total_time,
+            "training_time": training_time,
+            "setup_time": training_start - start_time,
+            "samples_per_second": len(all_losses) / training_time if training_time > 0 else 0
+        }
     )
 
     return guide, mapping, tensors, train_info
+
+
+def fit_mcmc_alternative(df: pd.DataFrame, model_stage, tensors, model_closure, *,
+                        num_samples=2000, num_warmup=1000, num_chains=2, 
+                        max_tree_depth=10, seed=0, verbose=True, stage_name="stage1"):
+    """
+    Alternative MCMC training using NUTS sampler.
+    
+    Args:
+        df: Input dataframe
+        model_stage: Either 'stage1' or 'stage2' 
+        tensors: Tensor data from make_tensors functions
+        model_closure: Model closure function
+        num_samples: Number of MCMC samples per chain
+        num_warmup: Number of warmup samples 
+        num_chains: Number of parallel chains
+        max_tree_depth: Maximum tree depth for NUTS
+        seed: Random seed
+        verbose: Print progress
+        stage_name: Name for logging
+        
+    Returns:
+        mcmc: Trained MCMC object
+        samples: Posterior samples dict
+        timing_info: Training timing information
+    """
+    if verbose:
+        print(f"\n[MCMC-{stage_name.upper()}] Starting MCMC inference...")
+        print(f"    Samples per chain: {num_samples}")
+        print(f"    Warmup samples: {num_warmup}") 
+        print(f"    Number of chains: {num_chains}")
+        print(f"    Max tree depth: {max_tree_depth}")
+    
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+    
+    # Initialize model
+    start_time = time.time()
+    nuts_kernel = NUTS(model_closure, 
+                      max_tree_depth=max_tree_depth,
+                      jit_compile=True,
+                      ignore_jit_warnings=True)
+    
+    mcmc = MCMC(nuts_kernel,
+               num_samples=num_samples,
+               warmup_steps=num_warmup, 
+               num_chains=num_chains,
+               mp_context="spawn" if num_chains > 1 else None)
+    
+    # Run MCMC
+    warmup_start = time.time()
+    if verbose:
+        print(f"[MCMC-{stage_name.upper()}] Running MCMC sampling...")
+    
+    mcmc.run()
+    
+    end_time = time.time()
+    
+    # Extract samples
+    samples = mcmc.get_samples()
+    
+    # Timing information
+    timing_info = {
+        "total_time": end_time - start_time,
+        "setup_time": warmup_start - start_time,
+        "sampling_time": end_time - warmup_start,
+        "samples_per_second": (num_samples * num_chains) / (end_time - warmup_start),
+        "num_samples": num_samples,
+        "num_chains": num_chains,
+        "num_warmup": num_warmup,
+        "effective_samples": num_samples * num_chains
+    }
+    
+    if verbose:
+        print(f"[MCMC-{stage_name.upper()}] Completed!")
+        print(f"    Total time: {timing_info['total_time']:.1f}s")
+        print(f"    Sampling rate: {timing_info['samples_per_second']:.1f} samples/sec")
+        print(f"    Effective samples: {timing_info['effective_samples']}")
+    
+    return mcmc, samples, timing_info
+
+
+def mcmc_posterior_predictive(mcmc, model_closure, tensors, *, ns_subsample=500, stage="stage1"):
+    """
+    Posterior predictive sampling from MCMC results.
+    
+    Args:
+        mcmc: Trained MCMC object
+        model_closure: Model closure 
+        tensors: Model tensors
+        ns_subsample: Number of posterior samples to use
+        stage: Stage identifier
+        
+    Returns:
+        Dictionary with predictive results
+    """
+    samples = mcmc.get_samples()
+    
+    # Subsample if we have more samples than requested
+    total_samples = len(list(samples.values())[0])
+    if total_samples > ns_subsample:
+        indices = torch.randperm(total_samples)[:ns_subsample]
+        samples = {k: v[indices] for k, v in samples.items()}
+    
+    # Generate predictions
+    predictive = Predictive(model_closure, posterior_samples=samples, num_samples=None)
+    with torch.no_grad():
+        predictions = predictive()
+    
+    return predictions, samples
 # =================================================================================================================================== #
 
 
 # =================================================================================================================================== #
 # ------------------------------------------------------- POSTERIOR / PREDICTIVE TOOLS --------------------------------------------- #
+# Add these comprehensive metrics functions to both scripts
+
+def compute_comprehensive_metrics(y_true, y_samples, y_mean=None, confidence_levels=[0.5, 0.8, 0.9, 0.95]):
+    """
+    Compute comprehensive performance and uncertainty metrics.
+    
+    Args:
+        y_true: True observations [N]
+        y_samples: Posterior predictive samples [S, N] 
+        y_mean: Posterior predictive mean [N] (computed if None)
+        confidence_levels: List of confidence levels for PICP
+        
+    Returns:
+        Dictionary with all metrics
+    """
+    y_true = y_true.detach().cpu().numpy() if torch.is_tensor(y_true) else np.array(y_true)
+    y_samples = y_samples.detach().cpu().numpy() if torch.is_tensor(y_samples) else np.array(y_samples)
+    
+    if y_mean is None:
+        y_mean = np.mean(y_samples, axis=0)
+    else:
+        y_mean = y_mean.detach().cpu().numpy() if torch.is_tensor(y_mean) else np.array(y_mean)
+    
+    # Basic metrics
+    residuals = y_true - y_mean
+    mae = np.mean(np.abs(residuals))
+    rmse = np.sqrt(np.mean(residuals**2))
+    
+    # R-squared
+    ss_res = np.sum(residuals**2)
+    ss_tot = np.sum((y_true - np.mean(y_true))**2)
+    r2 = 1 - (ss_res / ss_tot)
+    
+    # Standard deviation of predictions
+    y_std = np.std(y_samples, axis=0)
+    mean_prediction_std = np.mean(y_std)
+    
+    # Prediction Interval Coverage Probability (PICP) for multiple confidence levels
+    picp_metrics = {}
+    interval_widths = {}
+    
+    for conf_level in confidence_levels:
+        alpha = 1 - conf_level
+        lower_q = alpha / 2
+        upper_q = 1 - alpha / 2
+        
+        y_lower = np.quantile(y_samples, lower_q, axis=0)
+        y_upper = np.quantile(y_samples, upper_q, axis=0)
+        
+        # Coverage
+        coverage = np.mean((y_true >= y_lower) & (y_true <= y_upper))
+        picp_metrics[f'PICP_{int(conf_level*100)}'] = coverage
+        
+        # Average interval width
+        width = np.mean(y_upper - y_lower)
+        interval_widths[f'Width_{int(conf_level*100)}'] = width
+    
+    # Negative Log Predictive Density (NLPD)
+    # Approximate using Gaussian assumption at each point
+    nlpd_values = []
+    for i in range(len(y_true)):
+        pred_mean = y_mean[i]
+        pred_std = y_std[i]
+        if pred_std > 1e-8:  # Avoid numerical issues
+            from scipy.stats import norm
+            log_prob = norm.logpdf(y_true[i], pred_mean, pred_std)
+            nlpd_values.append(-log_prob)
+        else:
+            nlpd_values.append(np.inf)
+    
+    nlpd = np.mean(nlpd_values) if not np.any(np.isinf(nlpd_values)) else np.inf
+    
+    # Calibration metrics
+    # Probability Integral Transform (PIT) for calibration assessment
+    pit_values = []
+    for i in range(len(y_true)):
+        # Compute empirical CDF value at y_true[i]
+        pit_val = np.mean(y_samples[:, i] <= y_true[i])
+        pit_values.append(pit_val)
+    pit_values = np.array(pit_values)
+    
+    # PIT should be uniform for well-calibrated predictions
+    # Kolmogorov-Smirnov test against uniform distribution
+    from scipy.stats import kstest
+    ks_stat, ks_pvalue = kstest(pit_values, 'uniform')
+    
+    # Compile all metrics
+    metrics = {
+        # Point prediction metrics
+        'MAE': float(mae),
+        'RMSE': float(rmse),
+        'R2': float(r2),
+        
+        # Uncertainty metrics
+        'Mean_Prediction_Std': float(mean_prediction_std),
+        'NLPD': float(nlpd),
+        
+        # Calibration metrics
+        'KS_statistic': float(ks_stat),
+        'KS_pvalue': float(ks_pvalue),
+        
+        # Coverage metrics
+        **picp_metrics,
+        
+        # Interval width metrics  
+        **interval_widths,
+        
+        # Additional info
+        'n_samples': int(len(y_true)),
+        'n_posterior_samples': int(y_samples.shape[0])
+    }
+    
+    return metrics
+
+
+def compare_training_methods(svi_metrics, mcmc_metrics, svi_timing, mcmc_timing):
+    """
+    Compare SVI vs MCMC training methods.
+    
+    Returns:
+        Dictionary with comparison results
+    """
+    comparison = {
+        'performance_comparison': {},
+        'timing_comparison': {},
+        'uncertainty_comparison': {}
+    }
+    
+    # Performance comparison
+    perf_metrics = ['MAE', 'RMSE', 'R2', 'NLPD']
+    for metric in perf_metrics:
+        if metric in svi_metrics and metric in mcmc_metrics:
+            svi_val = svi_metrics[metric]
+            mcmc_val = mcmc_metrics[metric]
+            
+            if metric == 'R2':  # Higher is better
+                improvement = ((mcmc_val - svi_val) / abs(svi_val)) * 100
+            else:  # Lower is better (MAE, RMSE, NLPD)
+                improvement = ((svi_val - mcmc_val) / abs(svi_val)) * 100
+                
+            comparison['performance_comparison'][metric] = {
+                'SVI': float(svi_val),
+                'MCMC': float(mcmc_val), 
+                'MCMC_improvement_pct': float(improvement)
+            }
+    
+    # Coverage comparison
+    coverage_metrics = [k for k in svi_metrics.keys() if k.startswith('PICP_')]
+    for metric in coverage_metrics:
+        if metric in svi_metrics and metric in mcmc_metrics:
+            target = float(metric.split('_')[1]) / 100  # Target coverage
+            svi_coverage = svi_metrics[metric]
+            mcmc_coverage = mcmc_metrics[metric]
+            
+            comparison['uncertainty_comparison'][metric] = {
+                'Target': float(target),
+                'SVI': float(svi_coverage),
+                'MCMC': float(mcmc_coverage),
+                'SVI_calibration_error': float(abs(svi_coverage - target)),
+                'MCMC_calibration_error': float(abs(mcmc_coverage - target))
+            }
+    
+    # Timing comparison  
+    if svi_timing and mcmc_timing:
+        comparison['timing_comparison'] = {
+            'SVI_total_time_sec': float(svi_timing.get('total_time', 0)),
+            'MCMC_total_time_sec': float(mcmc_timing.get('total_time', 0)),
+            'MCMC_vs_SVI_time_ratio': float(mcmc_timing.get('total_time', 0) / max(svi_timing.get('total_time', 1), 1)),
+            'SVI_samples_per_sec': float(svi_timing.get('samples_per_second', 0)),
+            'MCMC_samples_per_sec': float(mcmc_timing.get('samples_per_second', 0))
+        }
+    
+    return comparison
+
 def posterior_summary(guide, model_fn, model_args=tuple(), *, num_samples=3000, site_names=None, device="cpu"):
     """
     Draw posterior samples from the guide and compute mean/std per latent site.
@@ -1302,6 +1609,61 @@ def plot_distance_sweep_stage1(pred_dict, filter_power, filter_freq, antenna_id)
     ax.grid(True, alpha=0.3)
     plt.tight_layout()
     return fig
+
+def plot_method_comparison_metrics(svi_metrics, mcmc_metrics, out_path):
+    """Plot comparison of key metrics between SVI and MCMC."""
+    
+    metrics_to_plot = ['MAE', 'RMSE', 'NLPD', 'PICP_95']
+    svi_vals = [svi_metrics.get(m, 0) for m in metrics_to_plot]
+    mcmc_vals = [mcmc_metrics.get(m, 0) for m in metrics_to_plot]
+    
+    fig, axes = plt.subplots(2, 2, figsize=(12, 8))
+    axes = axes.flatten()
+    
+    for i, (metric, svi_val, mcmc_val) in enumerate(zip(metrics_to_plot, svi_vals, mcmc_vals)):
+        ax = axes[i]
+        methods = ['SVI', 'MCMC']
+        values = [svi_val, mcmc_val]
+        
+        bars = ax.bar(methods, values, color=['blue', 'orange'], alpha=0.7)
+        ax.set_title(f'{metric}')
+        ax.set_ylabel(metric)
+        
+        # Add value labels on bars
+        for bar, val in zip(bars, values):
+            height = bar.get_height()
+            ax.text(bar.get_x() + bar.get_width()/2., height,
+                   f'{val:.3f}', ha='center', va='bottom')
+    
+    plt.tight_layout()
+    _savefig(out_path)
+
+
+def plot_prediction_comparison(y_true, svi_pred, mcmc_pred, out_path):
+    """Plot predictions from both methods."""
+    
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6))
+    
+    # SVI predictions
+    ax1.scatter(y_true, svi_pred['mean'], alpha=0.6, s=30)
+    lims = [min(y_true.min(), svi_pred['mean'].min()), 
+           max(y_true.max(), svi_pred['mean'].max())]
+    ax1.plot(lims, lims, 'r--', linewidth=2)
+    ax1.set_xlabel('True RSSI [dBm]')
+    ax1.set_ylabel('Predicted RSSI [dBm]')
+    ax1.set_title('SVI Predictions')
+    ax1.grid(True, alpha=0.3)
+    
+    # MCMC predictions  
+    ax2.scatter(y_true, mcmc_pred['mean'], alpha=0.6, s=30)
+    ax2.plot(lims, lims, 'r--', linewidth=2)
+    ax2.set_xlabel('True RSSI [dBm]')
+    ax2.set_ylabel('Predicted RSSI [dBm]')
+    ax2.set_title('MCMC Predictions')
+    ax2.grid(True, alpha=0.3)
+    
+    plt.tight_layout()
+    _savefig(out_path)
 # =================================================================================================================================== #
 
 
@@ -1396,6 +1758,17 @@ def _parse_args():
                    help="Optional dataframe column name to color the observed scatter in RSSI-vs-D plot.")
     p.add_argument("--write_flags_md", action="store_true",
                    help="Write a markdown file documenting execution flags into --out_dir.")
+    # Add to _parse_args() in both scripts:
+    p.add_argument("--skip_mcmc", action="store_true", 
+                help="Skip MCMC training (only run SVI).")
+    p.add_argument("--mcmc_samples", type=int, default=2000,
+                help="Number of MCMC samples per chain.")
+    p.add_argument("--mcmc_warmup", type=int, default=1000,
+                help="Number of MCMC warmup samples.")
+    p.add_argument("--mcmc_chains", type=int, default=2,
+                help="Number of MCMC chains.")
+    p.add_argument("--mcmc_tree_depth", type=int, default=10,
+                help="Maximum tree depth for NUTS sampler.")
 
     args = p.parse_args()
     if args.csv is None and args.data_dir is None:
@@ -1549,6 +1922,75 @@ def main():
         print(f"[OK] Saved run summary JSON to: {out_dir / 'run_summary.json'}")
         print(f"[INFO] Training-set PPC metrics: {metrics}")
 
+    # MCMC Alternative Training
+    # ------------------------------ #
+    if not args.skip_mcmc:  # Add this CLI flag
+        mcmc, mcmc_samples, mcmc_timing = fit_mcmc_alternative(
+            df, "stage1", tensors, model_closure,
+            num_samples=args.mcmc_samples,
+            num_warmup=args.mcmc_warmup, 
+            num_chains=args.mcmc_chains,
+            seed=args.seed,
+            verbose=verbose,
+            stage_name="stage1"
+        )
+        
+        # MCMC Posterior predictive
+        mcmc_predictions, mcmc_posterior_samples = mcmc_posterior_predictive(
+            mcmc, model_closure, tensors, ns_subsample=args.ppc_samples, stage="stage1"
+        )
+        
+        # Extract MCMC predictive results
+        mcmc_y_samples = mcmc_predictions['y']  # [S, N]
+        mcmc_y_mean = mcmc_y_samples.mean(dim=0)
+        mcmc_y_lo = torch.quantile(mcmc_y_samples, 0.025, dim=0)
+        mcmc_y_hi = torch.quantile(mcmc_y_samples, 0.975, dim=0)
+        
+        # Compute comprehensive metrics for both methods
+        svi_comprehensive_metrics = compute_comprehensive_metrics(
+            y_true, ppc['y_stack'], ppc['y_mean']
+        )
+        
+        mcmc_comprehensive_metrics = compute_comprehensive_metrics(
+            y_true, mcmc_y_samples, mcmc_y_mean
+        )
+        
+        # Compare methods
+        svi_timing = svi_timing = train_info['timing']
+        method_comparison = compare_training_methods(
+            svi_comprehensive_metrics, mcmc_comprehensive_metrics,
+            svi_timing, mcmc_timing
+        )
+        
+        # Save MCMC results
+        mcmc_results = {
+            'mcmc_samples': {k: v.detach().cpu().numpy() for k, v in mcmc_samples.items()},
+            'mcmc_timing': mcmc_timing,
+            'mcmc_metrics': mcmc_comprehensive_metrics,
+            'method_comparison': method_comparison
+        }
+        
+        # Save MCMC posterior
+        torch.save(mcmc_results, out_dir / "mcmc_posterior_stage1.pt")
+        
+        # Update run summary
+        run_summary.update({
+            'svi_comprehensive_metrics': svi_comprehensive_metrics,
+            'mcmc_comprehensive_metrics': mcmc_comprehensive_metrics,
+            'method_comparison': method_comparison,
+            'mcmc_timing': mcmc_timing
+        })
+        # Save updated run summary with MCMC results  
+        save_json(out_dir / "run_summary.json", run_summary)
+        
+        if verbose:
+            print(f"[OK] Updated run summary with MCMC comparison: {out_dir / 'run_summary.json'}")
+        
+        if verbose:
+            print(f"[OK] MCMC training completed in {mcmc_timing['total_time']:.1f}s")
+            print(f"[COMPARISON] MAE - SVI: {svi_comprehensive_metrics['MAE']:.3f}, MCMC: {mcmc_comprehensive_metrics['MAE']:.3f}")
+            print(f"[COMPARISON] PICP_95 - SVI: {svi_comprehensive_metrics['PICP_95']:.3f}, MCMC: {mcmc_comprehensive_metrics['PICP_95']:.3f}")
+
     # ------------------------------ #
     # Plots
     # ------------------------------ #
@@ -1603,18 +2045,19 @@ def main():
         _savefig(figs_dir / "beta_posterior_stage1.png")
         
         # 2) Prior vs posterior plots for key parameters
+        # Replace the prior_configs section:
         prior_configs = {
-            "mu_GTX": {"type": "normal", "loc": 6.0, "scale": 2.0},
-            "mu_CL": {"type": "normal", "loc": 3.0, "scale": 2.5}, 
-            "mu_RCS": {"type": "normal", "loc": -1.0, "scale": 5.0},
-            "sigma_GTX": {"type": "halfnormal", "scale": 2.0},
-            "L_pol": {"type": "normal", "loc": 6.0, "scale": 0.5}
+            "mu_GTX": {"type": "normal", "loc": 6.0, "scale": 2.0, "display_name": r"$\mu_{G_{TX}}$"},
+            "mu_CL": {"type": "normal", "loc": 3.0, "scale": 2.5, "display_name": r"$\mu_{C_L}$"}, 
+            "mu_RCS": {"type": "normal", "loc": -1.0, "scale": 5.0, "display_name": r"$\mu_{RCS}$"},
+            "sigma_GTX": {"type": "halfnormal", "scale": 2.0, "display_name": r"$\sigma_{G_{TX}}$"},
+            "L_pol": {"type": "normal", "loc": 6.0, "scale": 0.5, "display_name": r"$L_{pol}$"}
         }
         
         for param, config in prior_configs.items():
             try:
                 fig = plot_prior_vs_posterior_stage1(guide, model_closure, param, 
-                                                    param.replace("_", "_{") + "}", config)
+                                                    config["display_name"], config)
                 _savefig(figs_dir / f"prior_vs_posterior_{param}.png")
             except KeyError:
                 continue  # Skip if parameter not found
@@ -1627,7 +2070,17 @@ def main():
         antenna_id = args.keep_only_ant or 2
         fig_sweep = plot_distance_sweep_stage1(ppc, filter_power=29.0, filter_freq=865.7, antenna_id=antenna_id)
         _savefig(figs_dir / "distance_sweep_stage1.png")
+        # Add after the existing plots and before the "if verbose:" line:
 
+        # Method comparison plots (if MCMC was run)
+        if not args.skip_mcmc:
+            # Comparison metrics plot
+            fig_comp = plot_method_comparison_metrics(svi_comprehensive_metrics, mcmc_comprehensive_metrics, figs_dir / "method_comparison_metrics.png")
+            
+            # Prediction comparison plot
+            svi_pred_dict = {'mean': ppc["y_mean"].detach().cpu().numpy()}
+            mcmc_pred_dict = {'mean': mcmc_y_mean.detach().cpu().numpy()}
+            fig_pred_comp = plot_prediction_comparison(y_true.detach().cpu().numpy(), svi_pred_dict, mcmc_pred_dict, figs_dir / "prediction_comparison_svi_vs_mcmc.png")
         if verbose:
             print(f"[OK] Figures saved under: {figs_dir}")
 

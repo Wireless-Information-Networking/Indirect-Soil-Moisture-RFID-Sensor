@@ -1,11 +1,14 @@
-```text\nStage-2 Wet Calibration Script (Sequential Bayes) - Flags Guide
-============================================================
+```text
+Stage-2 Direct Delta-Alpha Estimation Script - Flags Guide
+=========================================================
 Required:
   --stage1_posterior PATH
   and one wet-data mode: --csv PATH  OR  --data_dir PATH
 
-Wet labels:
-  VWC label column auto-detected among: vwc, VWC, vwc_frac, vwc_gt, vwc_label, ...
+Key Differences from VWC-based Stage-2:
+  - Estimates delta_alpha DIRECTLY from RSSI measurements
+  - NO k, p parameters (no VWC->delta_alpha modeling)
+  - Each measurement gets its own delta_alpha estimate
 
 Data import:
   --csv PATH
@@ -15,11 +18,8 @@ Data import:
   --no_source_file_col
 
 Output/docs:
-  --out_dir PATH [default: artifacts_stage2_wet]
+  --out_dir PATH [default: artifacts_stage2_direct]
   --write_flags_md
-
-Physics:
-  --phi FLOAT [default: 0.45]  (DeltaAlpha(VWC)=k*(VWC/phi)^p)
 
 Training:
   --steps INT [default: 6000]
@@ -27,6 +27,13 @@ Training:
   --training_scheme {single,three_phase} [default: three_phase]
   --seed INT [default: 0]
   --quiet
+
+MCMC Comparison:
+  --skip_mcmc
+  --mcmc_samples INT [default: 2000]
+  --mcmc_warmup INT [default: 1000]
+  --mcmc_chains INT [default: 2]
+  --mcmc_tree_depth INT [default: 10]
 
 Filters/schema:
   --force_monostatic
@@ -47,9 +54,9 @@ Sampling/plots:
   --ppc_color_by COLUMN
 
 Example:
-  python full_regression_stage2_wet_sequential.py \
+  python full_regression_new.py \
     --stage1_posterior ./artifacts_stage1/posterior_stage1_dry.pt \
     --data_dir ./data/wet_runs --csv_pattern "*wet*.csv" --csv_recursive \
-    --out_dir ./artifacts_stage2_wet --phi 0.45 --steps 8000 --lr 5e-3 \
-    --replica_M 16 --ppc_samples 1000 --write_flags_md
-```\n
+    --out_dir ./artifacts_stage2_direct --steps 8000 --lr 5e-3 \
+    --replica_M 16 --ppc_samples 1000 --mcmc_samples 3000
+```

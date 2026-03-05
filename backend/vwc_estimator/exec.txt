@@ -10,3 +10,60 @@ python backend/vwc_estimator/full_regression.py --csv processed_wet_soil_data.cs
 
 
 python backend/vwc_estimator/full_regression.py --csv processed_wet_soil_data.csv --stage1_posterior ./artifacts_baseline_dry/posterior_stage1_dry.pt --out_dir ./artifacts_stage2_wet --phi 0.45 --steps 10000 --lr 4e-3 --training_scheme three_phase --replica_M 40 --ppc_samples 1000 --write_flags_md
+
+
+
+python backend/vwc_estimator/baseline_regression.py \
+  --csv processed_dry_soil_data.csv \
+  --out_dir ./artifacts_baseline_dry \
+  --steps 10000 \
+  --lr 4e-3 \
+  --training_scheme three_phase \
+  --seed 42 \
+  --force_monostatic \
+  --keep_only_ant 2 \
+  --learn_rssi_offset \
+  --replica_M 100 \
+  --rssi_resolution_db 1.0 \
+  --posterior_samples 6000 \
+  --ppc_samples 1200 \
+  --ppc_color_by frequencyMhz \
+  --write_flags_md \
+  --mcmc_samples 2000 \
+  --mcmc_warmup 1000 \
+  --mcmc_chains 2 \
+  --mcmc_tree_depth 10
+
+
+
+  python backend/vwc_estimator/full_regression.py \
+  --csv processed_wet_soil_data.csv \
+  --stage1_posterior ./artifacts_baseline_dry/posterior_stage1_dry.pt \
+  --out_dir ./artifacts_stage2_wet \
+  --phi 0.45 \
+  --steps 10000 \
+  --lr 4e-3 \
+  --training_scheme three_phase \
+  --replica_M 40 \
+  --ppc_samples 1000 \
+  --write_flags_md \
+  --mcmc_samples 2000 \
+  --mcmc_warmup 1000 \
+  --mcmc_chains 2 \
+  --mcmc_tree_depth 10
+
+
+python backend/vwc_estimator/full_regression_new.py \
+  --csv processed_wet_soil_data.csv \
+  --stage1_posterior ./artifacts_baseline_dry/posterior_stage1_dry.pt \
+  --out_dir ./artifacts_stage2_wet \
+  --steps 10000 \
+  --lr 4e-3 \
+  --training_scheme three_phase \
+  --replica_M 40 \
+  --ppc_samples 1000 \
+  --write_flags_md \
+  --mcmc_samples 2000 \
+  --mcmc_warmup 1000 \
+  --mcmc_chains 2 \
+  --mcmc_tree_depth 10

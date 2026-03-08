@@ -76,7 +76,7 @@ def prepare_differential_dry_data():
     
     # Load dry soil data
     raw_dry_df = dm.load_measurements(
-        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\02-Distance-Soil", 
+        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/02-Distance-Soil", 
         False
     )
     
@@ -163,13 +163,13 @@ def prepare_differential_wet_data():
     
     # Load VWC datasets
     raw_df4 = dm.load_measurements(
-        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\03-VWC-04", False)
+        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/03-VWC-04", False)
     raw_df8 = dm.load_measurements(
-        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\04-VWC-08", False)
+        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/04-VWC-08", False)
     raw_df12 = dm.load_measurements(
-        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\05-VWC-12", False)
+        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/05-VWC-12", False)
     raw_df16 = dm.load_measurements(
-        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\06-VWC-16", False)
+        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/06-VWC-16", False)
     
     # Combine all VWC data
     raw_wet_df = pd.concat([raw_df4, raw_df8, raw_df12, raw_df16], ignore_index=True)

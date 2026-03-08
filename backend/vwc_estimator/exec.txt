@@ -86,3 +86,5 @@ python differential_regression.py \
 
 
   python main_pipeline.py --out_dir ./pipeline_results --train_split 0.9 --seed 42
+
+  python main_pipeline.py --out_dir ./pipeline_results --train_split 0.9 --seed 42

@@ -32,7 +32,7 @@ def prepare_wet_soil_data():
     
     # Filter for target tag
     TAG_ID = "000833b2ddd9014000000000"
-    BIN_D = 0.1
+    BIN_D = 0.001
     df0 = raw_df[raw_df["EPC"] == TAG_ID].copy()
     df0["distance_bin"] = (df0["distance"] / BIN_D).round() * BIN_D
     
@@ -60,7 +60,7 @@ def prepare_wet_soil_data():
     
     # Add depth column - for wet soil, depth > 0
     # Assuming the tag is buried at some standard depth (you may need to adjust this)
-    df['depth'] = 0.05  # 5 cm depth - adjust based on your experimental setup
+    df['depth'] = 0.15  # 5 cm depth - adjust based on your experimental setup
     
     # Filter for antenna 2
     df_ant2 = df[df['antenna'] == 2].reset_index(drop=True)
@@ -70,10 +70,64 @@ def prepare_wet_soil_data():
     
     return df_ant2
 
+# Add to baseline_preprocess.py, full_preprocess.py, differential_preprocess.py
+
+# ...existing code...
+
+def split_and_save_data(df, base_name, train_ratio=0.9, seed=42, group_cols=None):
+    """Split data into train/test and save both."""
+    from sklearn.model_selection import train_test_split
+    
+    if group_cols:
+        # Group-aware splitting for VWC data
+        train_dfs, test_dfs = [], []
+        for group_vals, group_df in df.groupby(group_cols):
+            if len(group_df) >= 2:
+                train_part, test_part = train_test_split(
+                    group_df, train_size=train_ratio, random_state=seed, shuffle=True
+                )
+                train_dfs.append(train_part)
+                test_dfs.append(test_part)
+            else:
+                train_dfs.append(group_df)
+        
+        train_df = pd.concat(train_dfs, ignore_index=True)
+        test_df = pd.concat(test_dfs, ignore_index=True) if test_dfs else train_df.sample(frac=0.1, random_state=seed)
+    else:
+        # Simple random split
+        train_df, test_df = train_test_split(df, train_size=train_ratio, random_state=seed, shuffle=True)
+    
+    # Save both
+    train_df.to_csv(f"{base_name}_train.csv", index=False)
+    test_df.to_csv(f"{base_name}_test.csv", index=False)
+    
+    print(f"Split {base_name}: {len(train_df)} train, {len(test_df)} test")
+    return train_df, test_df
+
+
 if __name__ == "__main__":
+    import argparse
+    
+    parser = argparse.ArgumentParser(description="Preprocess wet soil data")
+    parser.add_argument("--train_split", type=float, default=0.9, help="Training split ratio")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument("--split", action="store_true", help="Create train/test splits")
+    
+    args = parser.parse_args()
+    
+    # Generate the processed data
     df = prepare_wet_soil_data()
     df.to_csv("processed_wet_soil_data.csv", index=False)
     print(f"Saved {len(df)} rows to processed_wet_soil_data.csv")
+    
+    # Create train/test splits if requested
+    if args.split:
+        train_df, test_df = split_and_save_data(
+            df, "processed_wet_soil_data", 
+            train_ratio=args.train_split, 
+            seed=args.seed,
+            group_cols=["vwc", "distance"]  # Group by VWC level and distance
+        )
+    
     print(f"Columns: {list(df.columns)}")
-    print(f"Sample of aggregated measurements per point: {df['n'].describe()}")
-    print(f"VWC summary: {df['vwc'].describe()}")
+    print(f"VWC range: {df['vwc'].min():.2f} - {df['vwc'].max():.2f}")

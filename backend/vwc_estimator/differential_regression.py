@@ -1,0 +1,974 @@
+# =================================================================================================================================== #
+# ----------------------------------------------------------- DESCRIPTION ----------------------------------------------------------- #
+# Differential RSSI Regression for Moisture Estimation                                                                               #
+#                                                                                                                                     #
+# Stage 1: Estimate alpha_dry from differential dry soil measurements                                                                #
+# Stage 2: Estimate alpha_wet (moisture-induced attenuation) using sequential Bayesian updating                                    #
+#                                                                                                                                     #
+# Physics: Δ_RSSI = -17.372 * (alpha_dry + alpha_wet) * (d1 - d2)                                                                  #
+# Noise: σ_diff = sqrt(σ_rx1² + σ_rx2²) where each σ_rx follows the same model as baseline                                        #
+#                                                                                                                                     #
+# Author: Nedal M. Benelmekki                                                                                                         #
+# =================================================================================================================================== #
+
+import argparse
+import json
+import time
+import textwrap
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+import pyro
+import pyro.distributions as dist
+from pyro.infer import SVI, Trace_ELBO, Predictive, MCMC, NUTS
+from pyro.optim import ClippedAdam
+from pyro.infer.autoguide import AutoNormal
+import matplotlib.pyplot as plt
+from scipy.stats import norm, halfnorm, gaussian_kde, kstest
+
+import sys
+project_root = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(project_root))
+from style import style
+
+# =================================================================================================================================== #
+# CONFIGURATION
+# =================================================================================================================================== #
+EPS = 1e-6
+DEFAULT_RSSI_RESOLUTION_DB = 1.0
+
+# =================================================================================================================================== #
+# DATA LOADING & HELPERS
+# =================================================================================================================================== #
+def load_differential_data(csv_path, verbose=True):
+    """Load preprocessed differential data."""
+    df = pd.read_csv(csv_path)
+    if verbose:
+        print(f"[INFO] Loaded {len(df)} differential measurements from {csv_path}")
+        print(f"[INFO] Columns: {list(df.columns)}")
+    return df
+
+def make_differential_tensors_dry(df):
+    """Convert dry soil differential data to tensors."""
+    delta_rssi = torch.tensor(df["delta_rssi"].values, dtype=torch.float32)
+    depth_diff = torch.tensor(df["depth_diff"].values, dtype=torch.float32)
+    
+    # Individual tag noise (for proper differential noise calculation)
+    sigma_diff_emp = None
+    if "sigma_diff_emp" in df.columns:
+        sigma_diff_emp = torch.tensor(df["sigma_diff_emp"].values, dtype=torch.float32).clamp_min(1e-4)
+    
+    return delta_rssi, depth_diff, sigma_diff_emp
+
+def make_differential_tensors_wet(df):
+    """Convert wet soil differential data to tensors."""
+    delta_rssi = torch.tensor(df["delta_rssi"].values, dtype=torch.float32)
+    depth_diff = torch.tensor(df["depth_diff"].values, dtype=torch.float32)
+    vwc_obs = torch.tensor(df["vwc"].values, dtype=torch.float32).clamp_min(0.0)
+    
+    sigma_diff_emp = None
+    if "sigma_diff_emp" in df.columns:
+        sigma_diff_emp = torch.tensor(df["sigma_diff_emp"].values, dtype=torch.float32).clamp_min(1e-4)
+    
+    return delta_rssi, depth_diff, vwc_obs, sigma_diff_emp
+
+# =================================================================================================================================== #
+# STAGE 1: DRY SOIL MODEL
+# =================================================================================================================================== #
+def model_differential_stage1_dry(delta_rssi, depth_diff, sigma_diff_emp=None, *, 
+                                 rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, 
+                                 replica_M=1):
+    """
+    Stage 1: Differential model for dry soil calibration.
+    
+    Physics: Δ_RSSI = -17.372 * alpha_dry * (d1 - d2)
+    Noise: σ_diff = sqrt(σ_rx1² + σ_rx2²) = σ_rx * sqrt(2) (assuming identical rx chains)
+    """
+    N = len(delta_rssi)
+    
+    # Prior for dry soil attenuation (same as baseline model)
+    alpha_dry = pyro.sample("alpha_dry", dist.HalfNormal(torch.tensor(0.2)))
+    
+    # Noise model (matches baseline regression noise model)
+    sigma0 = float(rssi_resolution_db) / np.sqrt(12.0 * max(int(replica_M), 1))
+    sigma_rx = pyro.sample("sigma_rx", dist.HalfNormal(torch.tensor(sigma0)))
+    
+    # Differential noise: sqrt(σ_rx1² + σ_rx2²) = σ_rx * sqrt(2) assuming identical chains
+    sigma_diff_model = sigma_rx * np.sqrt(2.0)
+    
+    with pyro.plate("data_plate", N):
+        # Physics: differential attenuation (note the negative sign for dB loss)
+        mu_diff = -17.372 * alpha_dry * depth_diff
+        
+        # Combined noise model
+        if sigma_diff_emp is not None:
+            sigma_total = torch.sqrt(sigma_diff_model**2 + sigma_diff_emp**2)
+        else:
+            sigma_total = sigma_diff_model
+        
+        pyro.sample("delta_obs", dist.Normal(mu_diff, sigma_total), obs=delta_rssi)
+
+# =================================================================================================================================== #
+# STAGE 2: WET SOIL MODEL WITH SEQUENTIAL PRIORS
+# =================================================================================================================================== #
+def _extract_site_stats(stage1_payload, site):
+    """Extract mean/std from Stage 1 posterior for sequential priors."""
+    if 'posterior' not in stage1_payload or site not in stage1_payload['posterior']:
+        return None
+    d = stage1_payload['posterior'][site]
+    mean = d['mean'] if isinstance(d['mean'], torch.Tensor) else torch.tensor(d['mean'], dtype=torch.float32)
+    sd = d['sd'] if isinstance(d['sd'], torch.Tensor) else torch.tensor(d['sd'], dtype=torch.float32)
+    return mean, sd
+
+def _sample_seq_halfnormal(name, scale_fallback, stage1_payload):
+    """Sample from sequential HalfNormal prior using Stage 1 posterior."""
+    stats = _extract_site_stats(stage1_payload, name)
+    if stats is None:
+        scale = scale_fallback
+    else:
+        mean, sd = stats
+        # For HalfNormal, use the posterior std as the scale (conservative)
+        scale = sd.clamp_min(1e-6)
+    return pyro.sample(name, dist.HalfNormal(scale))
+
+def model_differential_stage2_wet(delta_rssi, depth_diff, vwc_obs, sigma_diff_emp=None, *,
+                                 stage1_posterior, 
+                                 rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, 
+                                 replica_M=1):
+    """
+    Stage 2: Differential model for wet soil - estimate alpha_wet (VWC-dependent).
+    
+    Physics: Δ_RSSI = -17.372 * (alpha_dry + alpha_wet) * (d1 - d2)
+    Target: alpha_wet (moisture-induced attenuation) for later VWC modeling
+    """
+    N = len(delta_rssi)
+    
+    # Sequential priors from Stage 1
+    alpha_dry = _sample_seq_halfnormal("alpha_dry", torch.tensor(0.2), stage1_posterior)
+    sigma_rx = _sample_seq_halfnormal("sigma_rx", torch.tensor(0.5), stage1_posterior)
+    
+    # KEY TARGET: alpha_wet (moisture-induced attenuation increment)
+    # This will be VWC-dependent in future modeling steps
+    alpha_wet = pyro.sample("alpha_wet", dist.HalfNormal(torch.tensor(0.1)))
+    
+    # Differential noise (same as Stage 1)
+    sigma_diff_model = sigma_rx * np.sqrt(2.0)
+    
+    with pyro.plate("data_plate", N):
+        # Total attenuation = dry + moisture-induced
+        total_alpha = alpha_dry + alpha_wet
+        
+        # Physics: differential attenuation
+        mu_diff = -17.372 * total_alpha * depth_diff
+        
+        # Combined noise model
+        if sigma_diff_emp is not None:
+            sigma_total = torch.sqrt(sigma_diff_model**2 + sigma_diff_emp**2)
+        else:
+            sigma_total = sigma_diff_model
+        
+        pyro.sample("delta_obs", dist.Normal(mu_diff, sigma_total), obs=delta_rssi)
+
+# =================================================================================================================================== #
+# TRAINING HELPERS
+# =================================================================================================================================== #
+def _build_stage1_model_closure(tensors, *, rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1):
+    """Build closure for Stage 1 dry model."""
+    delta_rssi, depth_diff, sigma_diff_emp = tensors
+    
+    def _model():
+        return model_differential_stage1_dry(
+            delta_rssi, depth_diff, sigma_diff_emp,
+            rssi_resolution_db=rssi_resolution_db,
+            replica_M=replica_M
+        )
+    return _model
+
+def _build_stage2_model_closure(tensors, *, stage1_posterior, rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1):
+    """Build closure for Stage 2 wet model."""
+    delta_rssi, depth_diff, vwc_obs, sigma_diff_emp = tensors
+    
+    def _model():
+        return model_differential_stage2_wet(
+            delta_rssi, depth_diff, vwc_obs, sigma_diff_emp,
+            stage1_posterior=stage1_posterior,
+            rssi_resolution_db=rssi_resolution_db,
+            replica_M=replica_M
+        )
+    return _model
+
+def _run_svi_phase(model_closure, guide, *, steps, lr, clip_norm=5.0, verbose=True, phase_name="phase"):
+    """Run one SVI training phase."""
+    svi = SVI(model_closure, guide, ClippedAdam({"lr": lr, "clip_norm": clip_norm}), Trace_ELBO())
+    
+    losses = []
+    for step in range(int(steps)):
+        loss = svi.step()
+        losses.append(float(loss))
+        
+        if verbose and ((step % 250) == 0 or step == steps - 1):
+            window = min(100, len(losses))
+            avg_loss = float(np.mean(losses[-window:]))
+            print(f"[{phase_name}] step {step+1:>5d}/{steps:<5d} | ELBO: {loss:>12.3f} | Avg(100): {avg_loss:>12.3f}")
+    
+    return losses
+
+def default_training_scheme(total_steps=6000):
+    """Default three-phase training schedule."""
+    total_steps = int(total_steps)
+    s1 = max(500, int(0.25 * total_steps))
+    s2 = max(1000, int(0.50 * total_steps))
+    s3 = max(500, total_steps - s1 - s2)
+    s3 += total_steps - (s1 + s2 + s3)  # Adjust for rounding
+    
+    return [
+        {"name": "warmup",     "steps": s1, "lr": 1e-2},
+        {"name": "main_fit",   "steps": s2, "lr": 5e-3},
+        {"name": "fine_tune",  "steps": s3, "lr": 2e-3},
+    ]
+
+# =================================================================================================================================== #
+# MAIN TRAINING FUNCTIONS
+# =================================================================================================================================== #
+def fit_differential_stage1_dry(df, *, total_steps=6000, lr=5e-3, seed=0, 
+                                rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1,
+                                training_scheme="three_phase", verbose=True):
+    """Fit Stage 1 differential dry soil model."""
+    start_time = time.time()
+    
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+    
+    # Prepare data
+    tensors = make_differential_tensors_dry(df)
+    model_closure = _build_stage1_model_closure(tensors, rssi_resolution_db=rssi_resolution_db, replica_M=replica_M)
+    
+    guide = AutoNormal(model_closure)
+    
+    # Training schedule
+    if training_scheme == "single":
+        schedule = [{"name": "single", "steps": int(total_steps), "lr": float(lr)}]
+    elif training_scheme == "three_phase":
+        schedule = default_training_scheme(total_steps)
+        if lr is not None:
+            schedule = [
+                {"name": "warmup",    "steps": schedule[0]["steps"], "lr": float(2.0 * lr)},
+                {"name": "main_fit",  "steps": schedule[1]["steps"], "lr": float(lr)},
+                {"name": "fine_tune", "steps": schedule[2]["steps"], "lr": float(0.4 * lr)},
+            ]
+    
+    # Training
+    training_start = time.time()
+    all_losses = []
+    phase_ranges = []
+    global_step = 0
+    
+    for phase in schedule:
+        if verbose:
+            print(f"\n[STAGE1] Starting phase: {phase['name']} | steps={phase['steps']} | lr={phase['lr']}")
+        
+        phase_losses = _run_svi_phase(
+            model_closure, guide, 
+            steps=phase["steps"], lr=phase["lr"], 
+            verbose=verbose, phase_name=f"STAGE1-{phase['name']}"
+        )
+        
+        all_losses.extend(phase_losses)
+        phase_ranges.append({
+            "name": phase["name"],
+            "start_step": global_step + 1,
+            "end_step": global_step + len(phase_losses),
+            "lr": phase["lr"]
+        })
+        global_step += len(phase_losses)
+    
+    end_time = time.time()
+    
+    # Training info
+    train_info = {
+        "losses": all_losses,
+        "schedule": schedule,
+        "phase_ranges": phase_ranges,
+        "total_steps": len(all_losses),
+        "final_loss": all_losses[-1] if all_losses else None,
+        "timing": {
+            "total_time": end_time - start_time,
+            "training_time": end_time - training_start,
+            "setup_time": training_start - start_time,
+            "samples_per_second": len(all_losses) / (end_time - training_start)
+        }
+    }
+    
+    mapping = {
+        "model": "differential_stage1_dry",
+        "rssi_resolution_db": float(rssi_resolution_db),
+        "replica_M": int(replica_M),
+        "training_scheme": training_scheme
+    }
+    
+    return guide, mapping, tensors, train_info, model_closure
+
+def fit_differential_stage2_wet(df, *, stage1_posterior, total_steps=6000, lr=5e-3, seed=0,
+                               rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1,
+                               training_scheme="three_phase", verbose=True):
+    """Fit Stage 2 differential wet soil model."""
+    start_time = time.time()
+    
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+    
+    # Prepare data
+    tensors = make_differential_tensors_wet(df)
+    model_closure = _build_stage2_model_closure(
+        tensors, stage1_posterior=stage1_posterior, 
+        rssi_resolution_db=rssi_resolution_db, replica_M=replica_M
+    )
+    
+    guide = AutoNormal(model_closure)
+    
+    # Training schedule (same as Stage 1)
+    if training_scheme == "single":
+        schedule = [{"name": "single", "steps": int(total_steps), "lr": float(lr)}]
+    elif training_scheme == "three_phase":
+        schedule = default_training_scheme(total_steps)
+        if lr is not None:
+            schedule = [
+                {"name": "warmup",    "steps": schedule[0]["steps"], "lr": float(2.0 * lr)},
+                {"name": "main_fit",  "steps": schedule[1]["steps"], "lr": float(lr)},
+                {"name": "fine_tune", "steps": schedule[2]["steps"], "lr": float(0.4 * lr)},
+            ]
+    
+    # Training
+    training_start = time.time()
+    all_losses = []
+    phase_ranges = []
+    global_step = 0
+    
+    for phase in schedule:
+        if verbose:
+            print(f"\n[STAGE2] Starting phase: {phase['name']} | steps={phase['steps']} | lr={phase['lr']}")
+        
+        phase_losses = _run_svi_phase(
+            model_closure, guide,
+            steps=phase["steps"], lr=phase["lr"],
+            verbose=verbose, phase_name=f"STAGE2-{phase['name']}"
+        )
+        
+        all_losses.extend(phase_losses)
+        phase_ranges.append({
+            "name": phase["name"],
+            "start_step": global_step + 1,
+            "end_step": global_step + len(phase_losses),
+            "lr": phase["lr"]
+        })
+        global_step += len(phase_losses)
+    
+    end_time = time.time()
+    
+    # Training info
+    train_info = {
+        "losses": all_losses,
+        "schedule": schedule,
+        "phase_ranges": phase_ranges,
+        "total_steps": len(all_losses),
+        "final_loss": all_losses[-1] if all_losses else None,
+        "timing": {
+            "total_time": end_time - start_time,
+            "training_time": end_time - training_start,
+            "setup_time": training_start - start_time,
+            "samples_per_second": len(all_losses) / (end_time - training_start)
+        }
+    }
+    
+    mapping = {
+        "model": "differential_stage2_wet",
+        "rssi_resolution_db": float(rssi_resolution_db),
+        "replica_M": int(replica_M),
+        "training_scheme": training_scheme
+    }
+    
+    return guide, mapping, tensors, train_info, model_closure
+
+# =================================================================================================================================== #
+# MCMC TRAINING
+# =================================================================================================================================== #
+def fit_mcmc_alternative(tensors, model_closure, *, num_samples=2000, num_warmup=1000, 
+                        num_chains=2, max_tree_depth=10, seed=0, verbose=True, stage_name="differential"):
+    """MCMC training using NUTS sampler (single chain to avoid Windows pickling issues)."""
+    if verbose:
+        print(f"\n[MCMC-{stage_name.upper()}] Starting MCMC inference...")
+        print(f"    Using single chain with {num_samples * num_chains} samples to avoid multiprocessing issues")
+    
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+    
+    start_time = time.time()
+    
+    # Force single chain
+    effective_samples = num_samples * num_chains
+    
+    nuts_kernel = NUTS(model_closure, 
+                      max_tree_depth=max_tree_depth,
+                      jit_compile=False,
+                      ignore_jit_warnings=True)
+    
+    mcmc = MCMC(nuts_kernel,
+               num_samples=effective_samples,
+               warmup_steps=num_warmup,
+               num_chains=1,
+               mp_context=None)
+    
+    warmup_start = time.time()
+    if verbose:
+        print(f"[MCMC-{stage_name.upper()}] Running sampling...")
+    
+    mcmc.run()
+    
+    end_time = time.time()
+    samples = mcmc.get_samples()
+    
+    timing_info = {
+        "total_time": end_time - start_time,
+        "setup_time": warmup_start - start_time,
+        "sampling_time": end_time - warmup_start,
+        "samples_per_second": effective_samples / (end_time - warmup_start),
+        "effective_samples": effective_samples
+    }
+    
+    if verbose:
+        print(f"[MCMC-{stage_name.upper()}] Completed in {timing_info['total_time']:.1f}s")
+    
+    return mcmc, samples, timing_info
+
+# =================================================================================================================================== #
+# POSTERIOR TOOLS & METRICS
+# =================================================================================================================================== #
+def posterior_summary(guide, model_closure, *, num_samples=3000, site_names=None):
+    """Generate posterior summary statistics."""
+    predictive = Predictive(model_closure, guide=guide, num_samples=num_samples, return_sites=site_names)
+    samples = predictive()
+    
+    out = {}
+    for k, v in samples.items():
+        if site_names and k not in site_names:
+            continue
+        v = v.detach().cpu()
+        out[k] = {
+            "mean": v.mean(dim=0),
+            "sd": v.std(dim=0).clamp_min(1e-6),
+        }
+    return out
+
+def compute_comprehensive_metrics(delta_true, delta_samples, delta_mean=None, confidence_levels=[0.5, 0.8, 0.9, 0.95]):
+    """Compute comprehensive metrics for differential predictions."""
+    delta_true = delta_true.detach().cpu().numpy() if torch.is_tensor(delta_true) else np.array(delta_true)
+    delta_samples = delta_samples.detach().cpu().numpy() if torch.is_tensor(delta_samples) else np.array(delta_samples)
+    
+    if delta_mean is None:
+        delta_mean = np.mean(delta_samples, axis=0)
+    else:
+        delta_mean = delta_mean.detach().cpu().numpy() if torch.is_tensor(delta_mean) else np.array(delta_mean)
+    
+    # Basic metrics
+    residuals = delta_true - delta_mean
+    mae = np.mean(np.abs(residuals))
+    rmse = np.sqrt(np.mean(residuals**2))
+    
+    # R-squared
+    ss_res = np.sum(residuals**2)
+    ss_tot = np.sum((delta_true - np.mean(delta_true))**2)
+    r2 = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
+    
+    # Prediction intervals
+    picp_metrics = {}
+    interval_widths = {}
+    
+    for conf_level in confidence_levels:
+        alpha = 1 - conf_level
+        lower_q = alpha / 2
+        upper_q = 1 - alpha / 2
+        
+        delta_lower = np.quantile(delta_samples, lower_q, axis=0)
+        delta_upper = np.quantile(delta_samples, upper_q, axis=0)
+        
+        coverage = np.mean((delta_true >= delta_lower) & (delta_true <= delta_upper))
+        width = np.mean(delta_upper - delta_lower)
+        
+        picp_metrics[f'PICP_{int(conf_level*100)}'] = coverage
+        interval_widths[f'Width_{int(conf_level*100)}'] = width
+    
+    return {
+        'MAE': float(mae),
+        'RMSE': float(rmse),
+        'R2': float(r2),
+        **picp_metrics,
+        **interval_widths,
+        'n_samples': int(len(delta_true)),
+        'n_posterior_samples': int(delta_samples.shape[0])
+    }
+
+# =================================================================================================================================== #
+# PLOTTING
+# =================================================================================================================================== #
+def _savefig(path, dpi=180):
+    """Save figure with consistent formatting."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    plt.tight_layout()
+    plt.savefig(path, dpi=dpi, bbox_inches="tight")
+    plt.close()
+
+def plot_training_curve(losses, out_path, phase_ranges=None, title_suffix="", smoothing_window=100):
+    """Plot training loss curve."""
+    if not losses:
+        return
+    
+    x = np.arange(1, len(losses) + 1)
+    y = np.asarray(losses, dtype=float)
+    
+    plt.figure(figsize=(9, 4.8))
+    plt.plot(x, y, linewidth=1.0, alpha=0.4, label="ELBO loss (raw)")
+    
+    # Moving average
+    w = max(1, int(smoothing_window))
+    if w > 1 and len(y) >= w:
+        y_smooth = np.convolve(y, np.ones(w) / w, mode="valid")
+        x_smooth = np.arange(w, len(y) + 1)
+        plt.plot(x_smooth, y_smooth, linewidth=2.0, label=f"Moving average (w={w})")
+    
+    # Phase markers
+    if phase_ranges:
+        for phase in phase_ranges:
+            if phase["start_step"] > 1:
+                plt.axvline(phase["start_step"], linestyle="--", linewidth=1.0, alpha=0.5)
+            plt.text(phase["start_step"], np.nanmin(y), phase["name"], 
+                    rotation=90, va="bottom", ha="left", fontsize=8)
+    
+    plt.xlabel("SVI step")
+    plt.ylabel("ELBO loss")
+    plt.title(f"Differential Model Training Curve{title_suffix}")
+    plt.legend()
+    plt.grid(True, alpha=0.25)
+    _savefig(out_path)
+
+def plot_differential_predictions(delta_true, delta_samples, depth_diff, out_path, title_suffix=""):
+    """Plot differential predictions vs observations."""
+    delta_mean = np.mean(delta_samples, axis=0)
+    delta_lo = np.quantile(delta_samples, 0.025, axis=0)
+    delta_hi = np.quantile(delta_samples, 0.975, axis=0)
+    
+    # Sort by depth difference for clean lines
+    idx = np.argsort(depth_diff)
+    
+    plt.figure(figsize=(10, 6))
+    
+    # Observations
+    plt.scatter(depth_diff, delta_true, s=30, alpha=0.7, label="Observed Δ_RSSI", zorder=3)
+    
+    # Predictions
+    plt.plot(depth_diff[idx], delta_mean[idx], linewidth=2.5, color='blue', 
+            label="Predicted mean", zorder=2)
+    plt.fill_between(depth_diff[idx], delta_lo[idx], delta_hi[idx], 
+                    alpha=0.3, color='blue', label="95% CI", zorder=1)
+    
+    plt.xlabel("Depth difference [m]")
+    plt.ylabel("Differential RSSI [dB]")
+    plt.title(f"Differential Model Predictions{title_suffix}")
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    _savefig(out_path)
+
+def plot_alpha_posterior(samples, stage_name, out_path):
+    """Plot posterior distribution of alpha parameters."""
+    fig, axes = plt.subplots(1, 2 if 'alpha_wet' in samples else 1, figsize=(12, 5))
+    if not isinstance(axes, np.ndarray):
+        axes = [axes]
+    
+    # alpha_dry
+    if 'alpha_dry' in samples:
+        alpha_dry_samples = samples['alpha_dry'].numpy().flatten()
+        axes[0].hist(alpha_dry_samples, bins=50, density=True, alpha=0.7, color='brown')
+        axes[0].set_xlabel(r'$\alpha_{dry}$ [Np/m]')
+        axes[0].set_ylabel('Density')
+        axes[0].set_title(r'Posterior: $\alpha_{dry}$')
+        axes[0].grid(True, alpha=0.3)
+        
+        mean_val = np.mean(alpha_dry_samples)
+        axes[0].axvline(mean_val, color='red', linestyle='--', 
+                       label=f'Mean = {mean_val:.3f}')
+        axes[0].legend()
+    
+    # alpha_wet (if Stage 2)
+    if 'alpha_wet' in samples and len(axes) > 1:
+        alpha_wet_samples = samples['alpha_wet'].numpy().flatten()
+        axes[1].hist(alpha_wet_samples, bins=50, density=True, alpha=0.7, color='blue')
+        axes[1].set_xlabel(r'$\alpha_{wet}$ [Np/m]')
+        axes[1].set_ylabel('Density')
+        axes[1].set_title(r'Posterior: $\alpha_{wet}$ (moisture-induced)')
+        axes[1].grid(True, alpha=0.3)
+        
+        mean_val = np.mean(alpha_wet_samples)
+        axes[1].axvline(mean_val, color='red', linestyle='--', 
+                       label=f'Mean = {mean_val:.3f}')
+        axes[1].legend()
+    
+    plt.suptitle(f'Attenuation Parameters - {stage_name}')
+    _savefig(out_path)
+
+# =================================================================================================================================== #
+# IO HELPERS
+# =================================================================================================================================== #
+def save_posterior_for_next_stage(path, *, guide, mapping, model_closure, num_samples=5000, site_names=None):
+    """Save posterior for sequential Bayesian updating."""
+    summary = posterior_summary(guide, model_closure, num_samples=num_samples, site_names=site_names)
+    
+    payload = {
+        "posterior": summary,
+        "mapping": mapping,
+        "site_names": site_names if site_names else list(summary.keys()),
+        "num_samples": num_samples
+    }
+    
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(payload, path)
+    return str(path)
+
+def _tensor_to_jsonable(obj):
+    """Convert tensors to JSON-serializable format."""
+    if isinstance(obj, torch.Tensor):
+        x = obj.detach().cpu().numpy()
+        return float(x) if x.ndim == 0 else x.tolist()
+    if isinstance(obj, np.ndarray):
+        return float(obj) if obj.ndim == 0 else obj.tolist()
+    if isinstance(obj, dict):
+        return {k: _tensor_to_jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_tensor_to_jsonable(v) for v in obj]
+    if isinstance(obj, (np.floating, np.integer)):
+        return obj.item()
+    return obj
+
+def save_json(path, payload):
+    """Save JSON with pretty formatting."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(_tensor_to_jsonable(payload), f, indent=2, ensure_ascii=False)
+
+# =================================================================================================================================== #
+# CLI
+# =================================================================================================================================== #
+def _parse_args():
+    p = argparse.ArgumentParser(description="Differential RSSI regression for moisture estimation")
+    
+    # Stage selection
+    p.add_argument("--stage", choices=["dry", "wet"], required=True,
+                   help="Training stage: 'dry' for Stage 1, 'wet' for Stage 2")
+    
+    # Data
+    p.add_argument("--csv", type=str, required=True, help="Path to preprocessed differential CSV")
+    p.add_argument("--stage1_posterior", type=str, default=None,
+                   help="Path to Stage 1 posterior (required for Stage 2)")
+    p.add_argument("--out_dir", type=str, default="artifacts_differential", help="Output directory")
+    
+    # Training
+    p.add_argument("--steps", type=int, default=6000, help="Total SVI steps")
+    p.add_argument("--lr", type=float, default=5e-3, help="Base learning rate")
+    p.add_argument("--seed", type=int, default=0, help="Random seed")
+    p.add_argument("--training_scheme", choices=["single", "three_phase"], default="three_phase")
+    p.add_argument("--quiet", action="store_true", help="Reduce output")
+    
+    # Model parameters
+    p.add_argument("--rssi_resolution_db", type=float, default=DEFAULT_RSSI_RESOLUTION_DB)
+    p.add_argument("--replica_M", type=int, default=1)
+    
+    # Sampling
+    p.add_argument("--posterior_samples", type=int, default=5000)
+    p.add_argument("--ppc_samples", type=int, default=1000)
+    
+    # MCMC
+    p.add_argument("--skip_mcmc", action="store_true", help="Skip MCMC training")
+    p.add_argument("--mcmc_samples", type=int, default=2000)
+    p.add_argument("--mcmc_warmup", type=int, default=1000)
+    p.add_argument("--mcmc_chains", type=int, default=2)
+    p.add_argument("--mcmc_tree_depth", type=int, default=10)
+    
+    # Plotting
+    p.add_argument("--skip_plots", action="store_true", help="Skip figure generation")
+    
+    return p.parse_args()
+
+# =================================================================================================================================== #
+# MAIN
+# =================================================================================================================================== #
+def main():
+    args = _parse_args()
+    verbose = not args.quiet
+    
+    out_dir = Path(args.out_dir)
+    figs_dir = out_dir / "figures"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    figs_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Load data
+    df = load_differential_data(args.csv, verbose=verbose)
+    
+    if args.stage == "dry":
+        # =================================================================== #
+        # STAGE 1: DRY SOIL
+        # =================================================================== #
+        if verbose:
+            print("\n" + "="*60)
+            print("STAGE 1: DIFFERENTIAL DRY SOIL CALIBRATION")
+            print("="*60)
+        
+        # SVI Training
+        guide, mapping, tensors, train_info, model_closure = fit_differential_stage1_dry(
+            df,
+            total_steps=args.steps,
+            lr=args.lr,
+            seed=args.seed,
+            rssi_resolution_db=args.rssi_resolution_db,
+            replica_M=args.replica_M,
+            training_scheme=args.training_scheme,
+            verbose=verbose
+        )
+        
+        # Save posterior for Stage 2
+        posterior_path = save_posterior_for_next_stage(
+            out_dir / "posterior_differential_stage1_dry.pt",
+            guide=guide,
+            mapping=mapping,
+            model_closure=model_closure,
+            num_samples=args.posterior_samples,
+            site_names=["alpha_dry", "sigma_rx"]
+        )
+        
+        if verbose:
+            print(f"[OK] Saved Stage 1 posterior to: {posterior_path}")
+        
+        # Posterior predictive check
+        with torch.no_grad():
+            predictive = Predictive(model_closure, guide=guide, num_samples=args.ppc_samples)
+            predictions = predictive()
+        
+        delta_true = tensors[0].detach().cpu().numpy()
+        delta_samples = predictions["delta_obs"].detach().cpu().numpy()
+        depth_diff = tensors[1].detach().cpu().numpy()
+        
+        # Metrics
+        svi_metrics = compute_comprehensive_metrics(delta_true, delta_samples)
+        
+        # MCMC Training (if not skipped)
+        mcmc_metrics = None
+        mcmc_timing = None
+        if not args.skip_mcmc:
+            mcmc, mcmc_samples, mcmc_timing = fit_mcmc_alternative(
+                tensors, model_closure,
+                num_samples=args.mcmc_samples,
+                num_warmup=args.mcmc_warmup,
+                num_chains=args.mcmc_chains,
+                max_tree_depth=args.mcmc_tree_depth,
+                seed=args.seed,
+                verbose=verbose,
+                stage_name="STAGE1"
+            )
+            
+            # MCMC predictions
+            mcmc_predictive = Predictive(model_closure, posterior_samples=mcmc_samples)
+            with torch.no_grad():
+                mcmc_predictions = mcmc_predictive()
+            
+            mcmc_delta_samples = mcmc_predictions["delta_obs"].detach().cpu().numpy()
+            mcmc_metrics = compute_comprehensive_metrics(delta_true, mcmc_delta_samples)
+            
+            if verbose:
+                print(f"[COMPARISON] MAE - SVI: {svi_metrics['MAE']:.3f}, MCMC: {mcmc_metrics['MAE']:.3f}")
+        
+        # Summary
+        run_summary = {
+            "args": vars(args),
+            "mapping": mapping,
+            "train_info": train_info,
+            "svi_metrics": svi_metrics,
+            "mcmc_metrics": mcmc_metrics,
+            "mcmc_timing": mcmc_timing,
+            "stage": "differential_stage1_dry"
+        }
+        
+        save_json(out_dir / "run_summary_stage1.json", run_summary)
+        
+        # Plots
+        if not args.skip_plots:
+            plot_training_curve(
+                train_info["losses"], 
+                figs_dir / "training_curve_stage1.png", 
+                train_info.get("phase_ranges"),
+                " (Stage 1 - Dry)"
+            )
+            
+            plot_differential_predictions(
+                delta_true, delta_samples, depth_diff,
+                figs_dir / "predictions_stage1.png", 
+                " (Stage 1 - Dry)"
+            )
+            
+            # Alpha posterior
+            posterior_samples = {k: v.detach().cpu() for k, v in predictions.items() 
+                               if k in ["alpha_dry", "sigma_rx"]}
+            plot_alpha_posterior(
+                posterior_samples, "Stage 1 - Dry", 
+                figs_dir / "alpha_posterior_stage1.png"
+            )
+    
+    elif args.stage == "wet":
+        # =================================================================== #
+        # STAGE 2: WET SOIL
+        # =================================================================== #
+        if args.stage1_posterior is None:
+            raise ValueError("Stage 2 requires --stage1_posterior path")
+        
+        # Load Stage 1 posterior
+        stage1_payload = torch.load(args.stage1_posterior, map_location='cpu')
+        
+        if verbose:
+            print("\n" + "="*60)
+            print("STAGE 2: DIFFERENTIAL WET SOIL - MOISTURE ESTIMATION")
+            print("="*60)
+            print(f"[INFO] Using Stage 1 posterior from: {args.stage1_posterior}")
+        
+        # SVI Training
+        guide, mapping, tensors, train_info, model_closure = fit_differential_stage2_wet(
+            df,
+            stage1_posterior=stage1_payload,
+            total_steps=args.steps,
+            lr=args.lr,
+            seed=args.seed,
+            rssi_resolution_db=args.rssi_resolution_db,
+            replica_M=args.replica_M,
+            training_scheme=args.training_scheme,
+            verbose=verbose
+        )
+        
+        # Save Stage 2 posterior 
+        posterior_path = save_posterior_for_next_stage(
+            out_dir / "posterior_differential_stage2_wet.pt",
+            guide=guide,
+            mapping=mapping,
+            model_closure=model_closure,
+            num_samples=args.posterior_samples,
+            site_names=["alpha_dry", "alpha_wet", "sigma_rx"]
+        )
+        
+        if verbose:
+            print(f"[OK] Saved Stage 2 posterior to: {posterior_path}")
+        
+        # Posterior predictive check
+        with torch.no_grad():
+            predictive = Predictive(model_closure, guide=guide, num_samples=args.ppc_samples)
+            predictions = predictive()
+        
+        delta_true = tensors[0].detach().cpu().numpy()
+        delta_samples = predictions["delta_obs"].detach().cpu().numpy()
+        depth_diff = tensors[1].detach().cpu().numpy()
+        vwc_obs = tensors[2].detach().cpu().numpy()
+        
+        # Metrics
+        svi_metrics = compute_comprehensive_metrics(delta_true, delta_samples)
+        
+        # Extract alpha_wet estimates (the key target)
+        alpha_wet_samples = predictions["alpha_wet"].detach().cpu().numpy()
+        alpha_wet_mean = np.mean(alpha_wet_samples, axis=0)
+        alpha_wet_std = np.std(alpha_wet_samples, axis=0)
+        
+        if verbose:
+            print(f"[RESULTS] Alpha_wet estimate: {alpha_wet_mean:.4f} ± {alpha_wet_std:.4f} Np/m")
+            print(f"[RESULTS] VWC range in data: {vwc_obs.min():.1f} - {vwc_obs.max():.1f}%")
+        
+        # MCMC Training (if not skipped)
+        mcmc_metrics = None
+        mcmc_timing = None
+        if not args.skip_mcmc:
+            mcmc, mcmc_samples, mcmc_timing = fit_mcmc_alternative(
+                tensors, model_closure,
+                num_samples=args.mcmc_samples,
+                num_warmup=args.mcmc_warmup,
+                num_chains=args.mcmc_chains,
+                max_tree_depth=args.mcmc_tree_depth,
+                seed=args.seed,
+                verbose=verbose,
+                stage_name="STAGE2"
+            )
+            
+            # MCMC predictions
+            mcmc_predictive = Predictive(model_closure, posterior_samples=mcmc_samples)
+            with torch.no_grad():
+                mcmc_predictions = mcmc_predictive()
+            
+            mcmc_delta_samples = mcmc_predictions["delta_obs"].detach().cpu().numpy()
+            mcmc_metrics = compute_comprehensive_metrics(delta_true, mcmc_delta_samples)
+            
+            if verbose:
+                print(f"[COMPARISON] MAE - SVI: {svi_metrics['MAE']:.3f}, MCMC: {mcmc_metrics['MAE']:.3f}")
+        
+        # Summary
+        run_summary = {
+            "args": vars(args),
+            "mapping": mapping,
+            "train_info": train_info,
+            "svi_metrics": svi_metrics,
+            "mcmc_metrics": mcmc_metrics,
+            "mcmc_timing": mcmc_timing,
+            "alpha_wet_results": {
+                "mean": float(alpha_wet_mean),
+                "std": float(alpha_wet_std),
+                "vwc_range": [float(vwc_obs.min()), float(vwc_obs.max())]
+            },
+            "stage": "differential_stage2_wet"
+        }
+        
+        save_json(out_dir / "run_summary_stage2.json", run_summary)
+        
+        # Plots
+        if not args.skip_plots:
+            plot_training_curve(
+                train_info["losses"], 
+                figs_dir / "training_curve_stage2.png", 
+                train_info.get("phase_ranges"),
+                " (Stage 2 - Wet)"
+            )
+            
+            plot_differential_predictions(
+                delta_true, delta_samples, depth_diff,
+                figs_dir / "predictions_stage2.png", 
+                " (Stage 2 - Wet)"
+            )
+            
+            # Alpha posterior (including alpha_wet)
+            posterior_samples = {k: v.detach().cpu() for k, v in predictions.items() 
+                               if k in ["alpha_dry", "alpha_wet", "sigma_rx"]}
+            plot_alpha_posterior(
+                posterior_samples, "Stage 2 - Wet", 
+                figs_dir / "alpha_posterior_stage2.png"
+            )
+            
+            # Alpha_wet vs VWC scatter
+            plt.figure(figsize=(8, 6))
+            plt.scatter(vwc_obs, alpha_wet_samples, s=10, alpha=0.6)
+            plt.xlabel("VWC [%]")
+            plt.ylabel(r"$\alpha_{wet}$ [Np/m]")
+            plt.title("Moisture-Induced Attenuation vs VWC")
+            plt.grid(True, alpha=0.3)
+            _savefig(figs_dir / "alpha_wet_vs_vwc.png")
+    
+    if verbose:
+        print(f"\n[OK] {args.stage.title()} training completed!")
+        print(f"[OK] Results saved to: {out_dir}")
+        if not args.skip_plots:
+            print(f"[OK] Figures saved to: {figs_dir}")
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,314 @@
+import sys
+import pandas as pd
+import numpy as np
+from pathlib import Path
+
+# Add project root to Python path
+project_root = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(project_root))
+from backend.feature_engineering import data_manager as dm
+
+def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
+    """
+    Process data for a single tag at a specific depth.
+    
+    Args:
+        raw_df: Raw measurement dataframe
+        tag_id: EPC/tag identifier 
+        depth_cm: Tag burial depth in cm
+        bin_d: Distance binning resolution in meters
+        
+    Returns:
+        Processed dataframe for this tag
+    """
+    # Filter for this tag
+    df_tag = raw_df[raw_df["EPC"] == tag_id].copy()
+    
+    if df_tag.empty:
+        print(f"Warning: No data found for tag {tag_id}")
+        return pd.DataFrame()
+    
+    # Add depth and binning
+    df_tag["depth"] = depth_cm / 100.0  # Convert to meters
+    df_tag["distance_bin"] = (df_tag["distance"] / bin_d).round() * bin_d
+    
+    # Aggregate by measurement conditions
+    agg_cols = ["distance_bin", "antenna", "power_dbm", "frequencyMhz"]
+    if "vwc" in df_tag.columns:
+        agg_cols.append("vwc")
+    
+    # Aggregation functions
+    agg_dict = {
+        "rssi": ["mean", "std", "count"],
+        "distance": "first", 
+        "depth": "first",
+        "lambda": "first"
+    }
+    
+    df_agg = df_tag.groupby(agg_cols).agg(agg_dict).reset_index()
+    
+    # Flatten column names
+    df_agg.columns = [
+        "distance_bin", "antenna", "power_dbm", "frequencyMhz"] + (
+        ["vwc"] if "vwc" in agg_cols else []
+    ) + [
+        "rssi_mean", "rssi_std", "n_measurements", 
+        "distance", "depth", "lambda"
+    ]
+    
+    # Calculate empirical observation noise
+    df_agg["sigma_obs_emp"] = df_agg["rssi_std"] / np.sqrt(df_agg["n_measurements"])
+    df_agg["sigma_obs_emp"] = df_agg["sigma_obs_emp"].fillna(1.0).clamp(lower=0.1)
+    
+    # Clean up
+    df_agg = df_agg.rename(columns={"rssi_mean": "rssi", "n_measurements": "n"})
+    df_agg = df_agg.drop(columns=["rssi_std", "distance_bin"])
+    
+    return df_agg
+
+
+def prepare_differential_dry_data():
+    """
+    Prepare differential RSSI data for dry soil calibration.
+    Uses two tags at different depths from the distance-vs-soil dataset.
+    """
+    print("[INFO] Loading dry soil distance dataset...")
+    
+    # Load dry soil data
+    raw_dry_df = dm.load_measurements(
+        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\02-Distance-Soil", 
+        False
+    )
+    
+    # Far-field filtering
+    D_ant = 0.2591  # Antenna separation 
+    f_center = ((865.7 + 867.5)/2) * 1000000  # Hz
+    c = 3e8
+    wavelength = c / f_center
+    far_field_threshold = 2 * wavelength
+    
+    raw_dry_df = raw_dry_df[raw_dry_df['distance'] >= far_field_threshold].copy()
+    
+    print(f"[INFO] After far-field filtering: {len(raw_dry_df)} measurements")
+    
+    # Define tag pairs with depths
+    TAG_SHALLOW = "000833b2ddd9014000000000"  # Shallow tag
+    TAG_DEEP    = "000a33b2ddd9014000000000"     # Deep tag 
+    
+    DEPTH_SHALLOW = 15  # cm
+    DEPTH_DEEP    = 25  # cm
+    
+    print(f"[INFO] Processing tag pair: {TAG_SHALLOW} (depth={DEPTH_SHALLOW}cm) vs {TAG_DEEP} (depth={DEPTH_DEEP}cm)")
+    
+    # Process each tag
+    df_shallow = process_tag_data(raw_dry_df, TAG_SHALLOW, DEPTH_SHALLOW)
+    df_deep    = process_tag_data(raw_dry_df, TAG_DEEP, DEPTH_DEEP)
+    
+    if df_shallow.empty or df_deep.empty:
+        raise ValueError(f"No data for one or both tags. Shallow: {len(df_shallow)}, Deep: {len(df_deep)}")
+    
+    print(f"[INFO] Processed data - Shallow: {len(df_shallow)} points, Deep: {len(df_deep)} points")
+    
+    # Merge on matching measurement conditions
+    merge_cols = ["distance", "antenna", "power_dbm", "frequencyMhz"]
+    
+    df_diff = df_shallow.merge(
+        df_deep, 
+        on=merge_cols, 
+        suffixes=("_shallow", "_deep"),
+        how="inner"
+    )
+    
+    if df_diff.empty:
+        raise ValueError("No matching measurement conditions between tags!")
+    
+    print(f"[INFO] Matched pairs: {len(df_diff)} differential measurements")
+    
+    # Calculate differential quantities
+    df_diff["delta_rssi"] = df_diff["rssi_shallow"] - df_diff["rssi_deep"]
+    df_diff["depth_diff"] = df_diff["depth_shallow"] - df_diff["depth_deep"] 
+    
+    # Combined empirical noise (assuming independent)
+    df_diff["sigma_diff_emp"] = np.sqrt(
+        df_diff["sigma_obs_emp_shallow"]**2 + df_diff["sigma_obs_emp_deep"]**2
+    )
+    
+    # Keep essential columns
+    keep_cols = [
+        "delta_rssi", "depth_diff", "distance", "antenna", 
+        "power_dbm", "frequencyMhz", "lambda_shallow", "sigma_diff_emp",
+        "n_shallow", "n_deep"
+    ]
+    
+    df_final = df_diff[keep_cols].copy()
+    df_final = df_final.rename(columns={"lambda_shallow": "lambda"})
+    
+    # Filter for antenna 2 (consistent with your other scripts)
+    df_final = df_final[df_final["antenna"] == 2].reset_index(drop=True)
+    
+    print(f"[INFO] Final differential dataset: {len(df_final)} measurements")
+    print(f"[INFO] Depth difference: {df_final['depth_diff'].iloc[0]:.3f} m")
+    print(f"[INFO] Delta RSSI range: {df_final['delta_rssi'].min():.1f} to {df_final['delta_rssi'].max():.1f} dB")
+    print(f"[INFO] Distance range: {df_final['distance'].min():.1f} to {df_final['distance'].max():.1f} m")
+    
+    return df_final
+
+
+def prepare_differential_wet_data():
+    """
+    Prepare differential RSSI data for wet soil (VWC) estimation.
+    Uses two tags at different depths from VWC datasets.
+    """
+    print("[INFO] Loading VWC datasets...")
+    
+    # Load VWC datasets
+    raw_df4 = dm.load_measurements(
+        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\03-VWC-04", False)
+    raw_df8 = dm.load_measurements(
+        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\04-VWC-08", False)
+    raw_df12 = dm.load_measurements(
+        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\05-VWC-12", False)
+    raw_df16 = dm.load_measurements(
+        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\06-VWC-16", False)
+    
+    # Combine all VWC data
+    raw_wet_df = pd.concat([raw_df4, raw_df8, raw_df12, raw_df16], ignore_index=True)
+    
+    print(f"[INFO] Combined VWC data: {len(raw_wet_df)} measurements")
+    print(f"[INFO] VWC range: {raw_wet_df['vwc'].min():.1f}% to {raw_wet_df['vwc'].max():.1f}%")
+    
+    # Same tag configuration as dry soil
+    TAG_SHALLOW = "000833b2ddd9014000000000"
+    TAG_DEEP    = "000a33b2ddd9014000000000"
+    
+    DEPTH_SHALLOW = 15  # cm  
+    DEPTH_DEEP    = 25  # cm
+    
+    # Process each tag
+    df_shallow = process_tag_data(raw_wet_df, TAG_SHALLOW, DEPTH_SHALLOW)
+    df_deep = process_tag_data(raw_wet_df, TAG_DEEP, DEPTH_DEEP)
+    
+    if df_shallow.empty or df_deep.empty:
+        raise ValueError(f"No VWC data for one or both tags. Shallow: {len(df_shallow)}, Deep: {len(df_deep)}")
+    
+    print(f"[INFO] Processed VWC data - Shallow: {len(df_shallow)} points, Deep: {len(df_deep)} points")
+    
+    # Merge on measurement conditions including VWC
+    merge_cols = ["distance", "antenna", "power_dbm", "frequencyMhz", "vwc"]
+    
+    df_diff = df_shallow.merge(
+        df_deep,
+        on=merge_cols,
+        suffixes=("_shallow", "_deep"), 
+        how="inner"
+    )
+    
+    if df_diff.empty:
+        raise ValueError("No matching VWC measurement conditions between tags!")
+    
+    print(f"[INFO] Matched VWC pairs: {len(df_diff)} differential measurements")
+    
+    # Calculate differential quantities
+    df_diff["delta_rssi"] = df_diff["rssi_shallow"] - df_diff["rssi_deep"]
+    df_diff["depth_diff"] = df_diff["depth_shallow"] - df_diff["depth_deep"]
+    
+    # Combined empirical noise
+    df_diff["sigma_diff_emp"] = np.sqrt(
+        df_diff["sigma_obs_emp_shallow"]**2 + df_diff["sigma_obs_emp_deep"]**2
+    )
+    
+    # Keep essential columns
+    keep_cols = [
+        "delta_rssi", "depth_diff", "vwc", "distance", "antenna",
+        "power_dbm", "frequencyMhz", "lambda_shallow", "sigma_diff_emp", 
+        "n_shallow", "n_deep"
+    ]
+    
+    df_final = df_diff[keep_cols].copy()
+    df_final = df_final.rename(columns={"lambda_shallow": "lambda"})
+    
+    # Filter for antenna 2
+    df_final = df_final[df_final["antenna"] == 2].reset_index(drop=True)
+    
+    print(f"[INFO] Final VWC differential dataset: {len(df_final)} measurements")
+    print(f"[INFO] VWC levels: {sorted(df_final['vwc'].unique())}")
+    print(f"[INFO] Measurements per VWC level: {df_final['vwc'].value_counts().to_dict()}")
+    
+    return df_final
+
+# ...existing code...
+
+def split_and_save_data(df, base_name, train_ratio=0.9, seed=42, group_cols=None):
+    """Split data into train/test and save both."""
+    from sklearn.model_selection import train_test_split
+    
+    if group_cols:
+        # Group-aware splitting for VWC data
+        train_dfs, test_dfs = [], []
+        for group_vals, group_df in df.groupby(group_cols):
+            if len(group_df) >= 2:
+                train_part, test_part = train_test_split(
+                    group_df, train_size=train_ratio, random_state=seed, shuffle=True
+                )
+                train_dfs.append(train_part)
+                test_dfs.append(test_part)
+            else:
+                train_dfs.append(group_df)
+        
+        train_df = pd.concat(train_dfs, ignore_index=True)
+        test_df = pd.concat(test_dfs, ignore_index=True) if test_dfs else train_df.sample(frac=0.1, random_state=seed)
+    else:
+        # Simple random split
+        train_df, test_df = train_test_split(df, train_size=train_ratio, random_state=seed, shuffle=True)
+    
+    # Save both
+    train_df.to_csv(f"{base_name}_train.csv", index=False)
+    test_df.to_csv(f"{base_name}_test.csv", index=False)
+    
+    print(f"Split {base_name}: {len(train_df)} train, {len(test_df)} test")
+    return train_df, test_df
+
+
+if __name__ == "__main__":
+    import argparse
+    
+    parser = argparse.ArgumentParser(description="Preprocess differential data")
+    parser.add_argument("--mode", choices=["dry", "wet", "both"], default="both", 
+                       help="Which dataset to process")
+    parser.add_argument("--out_dir", default=".", help="Output directory")
+    parser.add_argument("--train_split", type=float, default=0.9, help="Training split ratio")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed")
+    parser.add_argument("--split", action="store_true", help="Create train/test splits")
+    
+    args = parser.parse_args()
+    
+    # Process based on mode
+    if args.mode in ["dry", "both"]:
+        print("Processing differential dry data...")
+        df_dry = prepare_differential_dry_data()
+        df_dry.to_csv("processed_differential_dry_data.csv", index=False)
+        print(f"Saved {len(df_dry)} rows to processed_differential_dry_data.csv")
+        
+        if args.split:
+            train_df, test_df = split_and_save_data(
+                df_dry, "processed_differential_dry_data", 
+                train_ratio=args.train_split, 
+                seed=args.seed,
+                group_cols=["distance"]  # Group by distance for dry data
+            )
+    
+    if args.mode in ["wet", "both"]:
+        print("Processing differential wet data...")
+        df_wet = prepare_differential_wet_data()
+        df_wet.to_csv("processed_differential_wet_data.csv", index=False)
+        print(f"Saved {len(df_wet)} rows to processed_differential_wet_data.csv")
+        
+        if args.split:
+            train_df, test_df = split_and_save_data(
+                df_wet, "processed_differential_wet_data", 
+                train_ratio=args.train_split, 
+                seed=args.seed,
+                group_cols=["vwc", "distance"]  # Group by VWC level and distance
+            )
+    
+    print("Differential preprocessing completed!")

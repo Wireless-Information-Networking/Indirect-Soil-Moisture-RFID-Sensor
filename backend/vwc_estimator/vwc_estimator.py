@@ -1,0 +1,941 @@
+# =================================================================================================================================== #
+# ----------------------------------------------------------- DESCRIPTION ----------------------------------------------------------- #
+# Stage 3: VWC Estimation from Moisture-Induced Attenuation                                                                          #
+#                                                                                                                                     #
+# Implements the parametric VWC-attenuation relationship from Equation (7):                                                          #
+# Δα(VWC) = k × (VWC/φ)^p                                                                                                           #
+#                                                                                                                                     #
+# Where:                                                                                                                              #
+#   - k > 0   : attenuation scale [Np/m]                                                                                            #
+#   - p ≥ 1   : curvature exponent (captures nonlinearity)                                                                          #
+#   - φ = 0.45: soil porosity (known constant for agricultural soils)                                                                #
+#   - VWC/φ  : dimensionless saturation ratio ∈ [0,1]                                                                              #
+#                                                                                                                                     #
+# Input: alpha_wet estimates from Stage 2 (differential or full regression)                                                          #
+# Output: Calibrated VWC estimator for deployment                                                                                    #
+#                                                                                                                                     #
+# Author: Nedal M. Benelmekki                                                                                                         #
+# =================================================================================================================================== #
+
+import argparse
+import json
+import time
+import textwrap
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+import pyro
+import pyro.distributions as dist
+from pyro.infer import SVI, Trace_ELBO, Predictive, MCMC, NUTS
+from pyro.optim import ClippedAdam
+from pyro.infer.autoguide import AutoNormal
+import matplotlib.pyplot as plt
+from scipy.stats import norm, gaussian_kde, kstest
+from scipy.optimize import minimize_scalar
+
+import sys
+project_root = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(project_root))
+from style import style
+
+# =================================================================================================================================== #
+# CONFIGURATION
+# =================================================================================================================================== #
+EPS = 1e-6
+DEFAULT_POROSITY = 0.45  # Typical agricultural soil porosity
+DEFAULT_RSSI_RESOLUTION_DB = 1.0
+
+# =================================================================================================================================== #
+# DATA LOADING & PROCESSING
+# =================================================================================================================================== #
+def load_alpha_wet_data(csv_path, verbose=True):
+    """
+    Load Stage 2 results containing alpha_wet estimates and VWC observations.
+    
+    Expected columns:
+    - vwc: VWC observations [%] or [fraction]
+    - alpha_wet: moisture-induced attenuation estimates [Np/m] 
+    - alpha_wet_std: uncertainty in alpha_wet estimates [Np/m]
+    - other metadata columns
+    """
+    df = pd.read_csv(csv_path)
+    if verbose:
+        print(f"[INFO] Loaded {len(df)} alpha_wet - VWC pairs from {csv_path}")
+        print(f"[INFO] Columns: {list(df.columns)}")
+        
+        if 'vwc' in df.columns:
+            vwc_vals = df['vwc'].values
+            print(f"[INFO] VWC range: {vwc_vals.min():.3f} - {vwc_vals.max():.3f}")
+            print(f"[INFO] VWC units: {'%' if vwc_vals.max() > 1.0 else 'fraction'}")
+        
+        if 'alpha_wet' in df.columns:
+            alpha_vals = df['alpha_wet'].values
+            print(f"[INFO] Alpha_wet range: {alpha_vals.min():.4f} - {alpha_vals.max():.4f} Np/m")
+    
+    return df
+
+def prepare_vwc_tensors(df, porosity=DEFAULT_POROSITY):
+    """
+    Convert VWC estimation data to tensors.
+    
+    Args:
+        df: DataFrame with columns vwc, alpha_wet, alpha_wet_std
+        porosity: Soil porosity φ [dimensionless]
+    
+    Returns:
+        vwc_obs: VWC observations [fraction] 
+        alpha_wet_obs: Alpha_wet observations [Np/m]
+        alpha_wet_std: Uncertainties in alpha_wet [Np/m]
+        saturation_ratio: VWC/φ [dimensionless]
+    """
+    # VWC processing
+    vwc_raw = df['vwc'].values
+    
+    # Convert to fraction if given as percentage
+    if vwc_raw.max() > 1.0:
+        vwc_obs = torch.tensor(vwc_raw / 100.0, dtype=torch.float32)
+        if max(vwc_obs) > 1.0:
+            print(f"[WARNING] Max VWC after conversion: {vwc_obs.max():.3f} > 1.0")
+    else:
+        vwc_obs = torch.tensor(vwc_raw, dtype=torch.float32)
+    
+    # Clamp VWC to valid range
+    vwc_obs = vwc_obs.clamp(min=0.0, max=1.0)
+    
+    # Alpha_wet observations
+    alpha_wet_obs = torch.tensor(df['alpha_wet'].values, dtype=torch.float32)
+    
+    # Alpha_wet uncertainties
+    if 'alpha_wet_std' in df.columns:
+        alpha_wet_std = torch.tensor(df['alpha_wet_std'].values, dtype=torch.float32).clamp_min(1e-6)
+    else:
+        # Default uncertainty if not provided
+        alpha_wet_std = torch.full_like(alpha_wet_obs, 0.01)  # 0.01 Np/m default
+        print("[WARNING] No alpha_wet_std found, using default uncertainty of 0.01 Np/m")
+    
+    # Saturation ratio
+    saturation_ratio = vwc_obs / porosity
+    saturation_ratio = saturation_ratio.clamp(min=EPS, max=1.0)  # Ensure valid range
+    
+    return vwc_obs, alpha_wet_obs, alpha_wet_std, saturation_ratio
+
+# =================================================================================================================================== #
+# VWC-ATTENUATION MODEL (Equation 7)
+# =================================================================================================================================== #
+def delta_alpha_vwc_model(vwc_fraction, k, p, porosity=DEFAULT_POROSITY):
+    """
+    VWC-attenuation relationship: Δα(VWC) = k × (VWC/φ)^p
+    
+    Args:
+        vwc_fraction: VWC as fraction [0,1]
+        k: attenuation scale [Np/m] 
+        p: curvature exponent [≥1]
+        porosity: soil porosity φ [dimensionless]
+    
+    Returns:
+        delta_alpha: moisture-induced attenuation [Np/m]
+    """
+    saturation_ratio = (vwc_fraction / porosity).clamp(min=EPS, max=1.0)
+    return k * torch.pow(saturation_ratio, p)
+
+def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
+    """
+    Bayesian model for VWC-attenuation relationship.
+    
+    Model: alpha_wet ~ Normal(k × (VWC/φ)^p, alpha_wet_std)
+    
+    Priors:
+    - k ~ HalfNormal(0.1)  # Attenuation scale [Np/m]
+    - p ~ TruncatedNormal(2.0, 1.0, low=1.0)  # Curvature ≥ 1
+    """
+    N = len(vwc_obs)
+    
+    # Priors based on physical expectations
+    k = pyro.sample("k", dist.HalfNormal(torch.tensor(0.1)))  # Attenuation scale
+    
+    # Curvature exponent: p ≥ 1, with prior centered at 2.0 (square-law like)
+    p_unconstrained = pyro.sample("p_unconstrained", dist.Normal(torch.tensor(2.0), torch.tensor(1.0)))
+    p = torch.nn.functional.softplus(p_unconstrained) + 1.0  # Ensures p ≥ 1
+    
+    # Store constrained parameter
+    pyro.deterministic("p", p)
+    
+    with pyro.plate("data_plate", N):
+        # VWC-attenuation relationship
+        alpha_wet_pred = delta_alpha_vwc_model(vwc_obs, k, p, porosity)
+        
+        # Likelihood with heteroskedastic noise
+        pyro.sample("alpha_wet_obs", dist.Normal(alpha_wet_pred, alpha_wet_std), obs=alpha_wet_obs)
+
+def model_vwc_attenuation_unconditioned(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
+    """Unconditioned version for posterior predictive sampling."""
+    N = len(vwc_obs)
+    
+    # Same priors
+    k = pyro.sample("k", dist.HalfNormal(torch.tensor(0.1)))
+    p_unconstrained = pyro.sample("p_unconstrained", dist.Normal(torch.tensor(2.0), torch.tensor(1.0)))
+    p = torch.nn.functional.softplus(p_unconstrained) + 1.0
+    pyro.deterministic("p", p)
+    
+    with pyro.plate("data_plate", N):
+        # VWC-attenuation relationship
+        alpha_wet_pred = delta_alpha_vwc_model(vwc_obs, k, p, porosity)
+        
+        # Sample synthetic observations
+        alpha_wet_synthetic = pyro.sample("alpha_wet_obs", dist.Normal(alpha_wet_pred, alpha_wet_std))
+        
+        return alpha_wet_synthetic
+
+# =================================================================================================================================== #
+# TRAINING FUNCTIONS
+# =================================================================================================================================== #
+def _build_vwc_model_closure(tensors, *, porosity=DEFAULT_POROSITY):
+    """Build model closure for VWC estimation."""
+    vwc_obs, alpha_wet_obs, alpha_wet_std, saturation_ratio = tensors
+    
+    def _model():
+        return model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, porosity=porosity)
+    
+    return _model
+
+def _build_vwc_model_unconditioned(tensors, *, porosity=DEFAULT_POROSITY):
+    """Build unconditioned model for posterior predictive sampling."""
+    vwc_obs, alpha_wet_obs, alpha_wet_std, saturation_ratio = tensors
+    
+    def _model():
+        return model_vwc_attenuation_unconditioned(vwc_obs, alpha_wet_obs, alpha_wet_std, porosity=porosity)
+    
+    return _model
+
+def _run_svi_phase(model_closure, guide, *, steps, lr, clip_norm=5.0, verbose=True, phase_name="phase"):
+    """Run one SVI training phase."""
+    svi = SVI(model_closure, guide, ClippedAdam({"lr": lr, "clip_norm": clip_norm}), Trace_ELBO())
+    
+    losses = []
+    for step in range(int(steps)):
+        loss = svi.step()
+        losses.append(float(loss))
+        
+        if verbose and ((step % 250) == 0 or step == steps - 1):
+            window = min(100, len(losses))
+            avg_loss = float(np.mean(losses[-window:]))
+            print(f"[{phase_name}] step {step+1:>5d}/{steps:<5d} | ELBO: {loss:>12.3f} | Avg(100): {avg_loss:>12.3f}")
+    
+    return losses
+
+def default_training_scheme(total_steps=4000):
+    """Default training schedule for VWC estimation."""
+    total_steps = int(total_steps)
+    s1 = max(300, int(0.25 * total_steps))
+    s2 = max(800, int(0.60 * total_steps))
+    s3 = max(200, total_steps - s1 - s2)
+    s3 += total_steps - (s1 + s2 + s3)  # Adjust for rounding
+    
+    return [
+        {"name": "warmup",     "steps": s1, "lr": 1e-2},
+        {"name": "main_fit",   "steps": s2, "lr": 5e-3},
+        {"name": "fine_tune",  "steps": s3, "lr": 2e-3},
+    ]
+
+def fit_vwc_estimator(df, *, total_steps=4000, lr=5e-3, seed=0, porosity=DEFAULT_POROSITY,
+                     training_scheme="three_phase", verbose=True):
+    """
+    Fit VWC estimator using Stage 2 alpha_wet estimates.
+    
+    Args:
+        df: DataFrame with columns vwc, alpha_wet, alpha_wet_std
+        total_steps: Total SVI training steps
+        lr: Base learning rate
+        seed: Random seed
+        porosity: Soil porosity φ
+        training_scheme: "single" or "three_phase"
+        verbose: Print training progress
+    
+    Returns:
+        guide: Trained variational guide
+        mapping: Model configuration
+        tensors: Input data tensors
+        train_info: Training diagnostics
+        model_closure: Model closure function
+    """
+    start_time = time.time()
+    
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+    
+    # Prepare data
+    tensors = prepare_vwc_tensors(df, porosity=porosity)
+    model_closure = _build_vwc_model_closure(tensors, porosity=porosity)
+    
+    guide = AutoNormal(model_closure)
+    
+    # Training schedule
+    if training_scheme == "single":
+        schedule = [{"name": "single", "steps": int(total_steps), "lr": float(lr)}]
+    elif training_scheme == "three_phase":
+        schedule = default_training_scheme(total_steps)
+        if lr is not None:
+            schedule = [
+                {"name": "warmup",    "steps": schedule[0]["steps"], "lr": float(2.0 * lr)},
+                {"name": "main_fit",  "steps": schedule[1]["steps"], "lr": float(lr)},
+                {"name": "fine_tune", "steps": schedule[2]["steps"], "lr": float(0.4 * lr)},
+            ]
+    
+    # Training
+    training_start = time.time()
+    all_losses = []
+    phase_ranges = []
+    global_step = 0
+    
+    for phase in schedule:
+        if verbose:
+            print(f"\n[VWC-EST] Starting phase: {phase['name']} | steps={phase['steps']} | lr={phase['lr']}")
+        
+        phase_losses = _run_svi_phase(
+            model_closure, guide, 
+            steps=phase["steps"], lr=phase["lr"], 
+            verbose=verbose, phase_name=f"VWC-{phase['name']}"
+        )
+        
+        all_losses.extend(phase_losses)
+        phase_ranges.append({
+            "name": phase["name"],
+            "start_step": global_step + 1,
+            "end_step": global_step + len(phase_losses),
+            "lr": phase["lr"]
+        })
+        global_step += len(phase_losses)
+    
+    end_time = time.time()
+    
+    # Training info
+    train_info = {
+        "losses": all_losses,
+        "schedule": schedule,
+        "phase_ranges": phase_ranges,
+        "total_steps": len(all_losses),
+        "final_loss": all_losses[-1] if all_losses else None,
+        "timing": {
+            "total_time": end_time - start_time,
+            "training_time": end_time - training_start,
+            "setup_time": training_start - start_time,
+            "samples_per_second": len(all_losses) / (end_time - training_start)
+        }
+    }
+    
+    mapping = {
+        "model": "vwc_attenuation_estimator",
+        "porosity": float(porosity),
+        "training_scheme": training_scheme,
+        "data_points": len(df)
+    }
+    
+    return guide, mapping, tensors, train_info, model_closure
+
+# =================================================================================================================================== #
+# MCMC TRAINING
+# =================================================================================================================================== #
+def fit_mcmc_vwc_estimator(tensors, model_closure, *, num_samples=2000, num_warmup=1000, 
+                          num_chains=2, max_tree_depth=10, seed=0, verbose=True):
+    """MCMC training for VWC estimator."""
+    if verbose:
+        print(f"\n[MCMC-VWC] Starting MCMC inference...")
+        print(f"    Using single chain with {num_samples * num_chains} samples")
+    
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+    
+    start_time = time.time()
+    
+    # Force single chain
+    effective_samples = num_samples * num_chains
+    
+    nuts_kernel = NUTS(model_closure, 
+                      max_tree_depth=max_tree_depth,
+                      jit_compile=False,
+                      ignore_jit_warnings=True)
+    
+    mcmc = MCMC(nuts_kernel,
+               num_samples=effective_samples,
+               warmup_steps=num_warmup,
+               num_chains=1,
+               mp_context=None)
+    
+    warmup_start = time.time()
+    if verbose:
+        print(f"[MCMC-VWC] Running sampling...")
+    
+    mcmc.run()
+    
+    end_time = time.time()
+    samples = mcmc.get_samples()
+    
+    timing_info = {
+        "total_time": end_time - start_time,
+        "setup_time": warmup_start - start_time,
+        "sampling_time": end_time - warmup_start,
+        "samples_per_second": effective_samples / (end_time - warmup_start),
+        "effective_samples": effective_samples
+    }
+    
+    if verbose:
+        print(f"[MCMC-VWC] Completed in {timing_info['total_time']:.1f}s")
+    
+    return mcmc, samples, timing_info
+
+# =================================================================================================================================== #
+# POSTERIOR ANALYSIS & METRICS  
+# =================================================================================================================================== #
+def posterior_summary(guide, model_closure, *, num_samples=3000, site_names=None):
+    """Generate posterior summary statistics."""
+    predictive = Predictive(model_closure, guide=guide, num_samples=num_samples, return_sites=site_names)
+    samples = predictive()
+    
+    out = {}
+    for k, v in samples.items():
+        if site_names and k not in site_names:
+            continue
+        v = v.detach().cpu()
+        out[k] = {
+            "mean": v.mean(dim=0),
+            "sd": v.std(dim=0).clamp_min(1e-6),
+            "q025": v.quantile(0.025, dim=0),
+            "q975": v.quantile(0.975, dim=0)
+        }
+    return out
+
+def compute_vwc_metrics(vwc_true, alpha_wet_true, alpha_wet_pred_samples, vwc_pred_samples=None, 
+                       confidence_levels=[0.5, 0.8, 0.9, 0.95]):
+    """Compute comprehensive metrics for VWC estimation."""
+    
+    # Convert to numpy
+    vwc_true = vwc_true.detach().cpu().numpy() if torch.is_tensor(vwc_true) else np.array(vwc_true)
+    alpha_wet_true = alpha_wet_true.detach().cpu().numpy() if torch.is_tensor(alpha_wet_true) else np.array(alpha_wet_true)
+    alpha_wet_pred_samples = alpha_wet_pred_samples.detach().cpu().numpy() if torch.is_tensor(alpha_wet_pred_samples) else np.array(alpha_wet_pred_samples)
+    
+    # Alpha_wet prediction metrics
+    alpha_wet_mean = np.mean(alpha_wet_pred_samples, axis=0)
+    alpha_residuals = alpha_wet_true - alpha_wet_mean
+    
+    alpha_mae = np.mean(np.abs(alpha_residuals))
+    alpha_rmse = np.sqrt(np.mean(alpha_residuals**2))
+    
+    # R-squared for alpha_wet
+    alpha_ss_res = np.sum(alpha_residuals**2)
+    alpha_ss_tot = np.sum((alpha_wet_true - np.mean(alpha_wet_true))**2)
+    alpha_r2 = 1 - (alpha_ss_res / alpha_ss_tot) if alpha_ss_tot > 0 else 0.0
+    
+    metrics = {
+        'alpha_wet_MAE': float(alpha_mae),
+        'alpha_wet_RMSE': float(alpha_rmse),
+        'alpha_wet_R2': float(alpha_r2),
+        'n_samples': int(len(vwc_true)),
+        'n_posterior_samples': int(alpha_wet_pred_samples.shape[0])
+    }
+    
+    # VWC prediction metrics (if VWC predictions provided)
+    if vwc_pred_samples is not None:
+        vwc_pred_samples = vwc_pred_samples.detach().cpu().numpy() if torch.is_tensor(vwc_pred_samples) else np.array(vwc_pred_samples)
+        vwc_mean = np.mean(vwc_pred_samples, axis=0)
+        vwc_residuals = vwc_true - vwc_mean
+        
+        vwc_mae = np.mean(np.abs(vwc_residuals))
+        vwc_rmse = np.sqrt(np.mean(vwc_residuals**2))
+        
+        # R-squared for VWC
+        vwc_ss_res = np.sum(vwc_residuals**2)
+        vwc_ss_tot = np.sum((vwc_true - np.mean(vwc_true))**2)
+        vwc_r2 = 1 - (vwc_ss_res / vwc_ss_tot) if vwc_ss_tot > 0 else 0.0
+        
+        metrics.update({
+            'vwc_MAE': float(vwc_mae),
+            'vwc_RMSE': float(vwc_rmse),
+            'vwc_R2': float(vwc_r2)
+        })
+        
+        # Coverage probabilities for VWC
+        for conf_level in confidence_levels:
+            alpha = 1 - conf_level
+            lower_q = alpha / 2
+            upper_q = 1 - alpha / 2
+            
+            vwc_lower = np.quantile(vwc_pred_samples, lower_q, axis=0)
+            vwc_upper = np.quantile(vwc_pred_samples, upper_q, axis=0)
+            
+            coverage = np.mean((vwc_true >= vwc_lower) & (vwc_true <= vwc_upper))
+            width = np.mean(vwc_upper - vwc_lower)
+            
+            metrics[f'vwc_PICP_{int(conf_level*100)}'] = float(coverage)
+            metrics[f'vwc_Width_{int(conf_level*100)}'] = float(width)
+    
+    return metrics
+
+# =================================================================================================================================== #
+# VWC PREDICTION FUNCTIONS
+# =================================================================================================================================== #
+def predict_vwc_from_alpha_wet(alpha_wet_values, k_samples, p_samples, porosity=DEFAULT_POROSITY, 
+                               method="numerical"):
+    """
+    Predict VWC from alpha_wet using the inverse of Δα(VWC) = k × (VWC/φ)^p
+    
+    Args:
+        alpha_wet_values: Observed alpha_wet values [Np/m]
+        k_samples: Posterior samples of k parameter
+        p_samples: Posterior samples of p parameter  
+        porosity: Soil porosity φ
+        method: "numerical" or "analytical" (if p=2)
+    
+    Returns:
+        vwc_pred_samples: VWC predictions [n_posterior_samples, n_observations]
+    """
+    alpha_wet_values = torch.tensor(alpha_wet_values) if not torch.is_tensor(alpha_wet_values) else alpha_wet_values
+    k_samples = torch.tensor(k_samples) if not torch.is_tensor(k_samples) else k_samples
+    p_samples = torch.tensor(p_samples) if not torch.is_tensor(p_samples) else p_samples
+    
+    n_posterior = len(k_samples)
+    n_obs = len(alpha_wet_values)
+    
+    vwc_predictions = torch.zeros(n_posterior, n_obs)
+    
+    for i in range(n_posterior):
+        k_i = k_samples[i]
+        p_i = p_samples[i]
+        
+        for j in range(n_obs):
+            alpha_wet_j = alpha_wet_values[j]
+            
+            if method == "analytical" and torch.abs(p_i - 2.0) < 1e-3:
+                # Analytical solution for p ≈ 2: VWC = φ × √(alpha_wet / k)
+                saturation_ratio = torch.sqrt(torch.clamp(alpha_wet_j / k_i, min=0.0, max=1.0))
+                vwc_pred = porosity * saturation_ratio
+            else:
+                # Numerical solution: solve VWC such that k × (VWC/φ)^p = alpha_wet
+                def objective(vwc_candidate):
+                    if vwc_candidate <= 0:
+                        return float('inf')
+                    if vwc_candidate >= porosity:
+                        vwc_candidate = porosity - 1e-6
+                    
+                    sat_ratio = vwc_candidate / porosity
+                    predicted_alpha = float(k_i) * (sat_ratio ** float(p_i))
+                    return (predicted_alpha - float(alpha_wet_j))**2
+                
+                # Numerical optimization
+                from scipy.optimize import minimize_scalar
+                result = minimize_scalar(objective, bounds=(1e-6, porosity - 1e-6), method='bounded')
+                vwc_pred = torch.tensor(result.x)
+            
+            vwc_predictions[i, j] = vwc_pred.clamp(min=0.0, max=porosity)
+    
+    return vwc_predictions
+
+# =================================================================================================================================== #
+# PLOTTING FUNCTIONS
+# =================================================================================================================================== #
+def _savefig(path, dpi=180):
+    """Save figure with consistent formatting."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    plt.tight_layout()
+    plt.savefig(path, dpi=dpi, bbox_inches="tight")
+    plt.close()
+
+def plot_training_curve(losses, out_path, phase_ranges=None, title_suffix="", smoothing_window=100):
+    """Plot VWC estimator training curve."""
+    if not losses:
+        return
+    
+    x = np.arange(1, len(losses) + 1)
+    y = np.asarray(losses, dtype=float)
+    
+    plt.figure(figsize=(9, 4.8))
+    plt.plot(x, y, linewidth=1.0, alpha=0.4, label="ELBO loss (raw)")
+    
+    # Moving average
+    w = max(1, int(smoothing_window))
+    if w > 1 and len(y) >= w:
+        y_smooth = np.convolve(y, np.ones(w) / w, mode="valid")
+        x_smooth = np.arange(w, len(y) + 1)
+        plt.plot(x_smooth, y_smooth, linewidth=2.0, label=f"Moving average (w={w})")
+    
+    # Phase markers
+    if phase_ranges:
+        for phase in phase_ranges:
+            if phase["start_step"] > 1:
+                plt.axvline(phase["start_step"], linestyle="--", linewidth=1.0, alpha=0.5)
+            plt.text(phase["start_step"], np.nanmin(y), phase["name"], 
+                    rotation=90, va="bottom", ha="left", fontsize=8)
+    
+    plt.xlabel("SVI step")
+    plt.ylabel("ELBO loss")
+    plt.title(f"VWC Estimator Training Curve{title_suffix}")
+    plt.legend()
+    plt.grid(True, alpha=0.25)
+    _savefig(out_path)
+
+def plot_vwc_attenuation_relationship(vwc_obs, alpha_wet_obs, k_samples, p_samples, 
+                                     porosity=DEFAULT_POROSITY, out_path=None, 
+                                     title="VWC-Attenuation Relationship"):
+    """Plot the fitted VWC-attenuation model."""
+    # Convert to numpy
+    vwc_obs = vwc_obs.detach().cpu().numpy() if torch.is_tensor(vwc_obs) else np.array(vwc_obs)
+    alpha_wet_obs = alpha_wet_obs.detach().cpu().numpy() if torch.is_tensor(alpha_wet_obs) else np.array(alpha_wet_obs)
+    k_samples = k_samples.detach().cpu().numpy() if torch.is_tensor(k_samples) else np.array(k_samples)
+    p_samples = p_samples.detach().cpu().numpy() if torch.is_tensor(p_samples) else np.array(p_samples)
+    
+    # Create fine VWC grid for model curves
+    vwc_grid = np.linspace(0.001, min(0.4, porosity), 200)
+    
+    plt.figure(figsize=(10, 6))
+    
+    # Plot observations
+    plt.scatter(vwc_obs, alpha_wet_obs, s=40, alpha=0.7, color='red', 
+               label='Observed α_wet', zorder=3, edgecolors='darkred')
+    
+    # Plot model posterior uncertainty
+    n_curves = min(200, len(k_samples))
+    indices = np.random.choice(len(k_samples), n_curves, replace=False)
+    
+    for i in indices:
+        k_i = k_samples[i]
+        p_i = p_samples[i]
+        
+        alpha_grid = k_i * np.power(vwc_grid / porosity, p_i)
+        plt.plot(vwc_grid, alpha_grid, color='blue', alpha=0.02, linewidth=0.8)
+    
+    # Plot posterior mean curve
+    k_mean = np.mean(k_samples)
+    p_mean = np.mean(p_samples)
+    alpha_mean = k_mean * np.power(vwc_grid / porosity, p_mean)
+    plt.plot(vwc_grid, alpha_mean, color='blue', linewidth=3.0, 
+            label=f'Model: k={k_mean:.3f}, p={p_mean:.2f}', zorder=2)
+    
+    plt.xlabel('VWC [fraction]')
+    plt.ylabel('α_wet [Np/m]')
+    plt.title(title)
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    if out_path:
+        _savefig(out_path)
+    else:
+        plt.show()
+
+def plot_parameter_posteriors(k_samples, p_samples, out_path):
+    """Plot posterior distributions of k and p parameters."""
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    
+    # k parameter
+    k_vals = k_samples.detach().cpu().numpy() if torch.is_tensor(k_samples) else np.array(k_samples)
+    axes[0].hist(k_vals, bins=50, density=True, alpha=0.7, color='green', edgecolor='darkgreen')
+    axes[0].set_xlabel('k [Np/m]')
+    axes[0].set_ylabel('Density')
+    axes[0].set_title(f'Posterior: k (scale)\nMean = {np.mean(k_vals):.4f} ± {np.std(k_vals):.4f}')
+    axes[0].grid(True, alpha=0.3)
+    
+    k_mean = np.mean(k_vals)
+    axes[0].axvline(k_mean, color='red', linestyle='--', linewidth=2, label=f'Mean = {k_mean:.4f}')
+    axes[0].legend()
+    
+    # p parameter  
+    p_vals = p_samples.detach().cpu().numpy() if torch.is_tensor(p_samples) else np.array(p_samples)
+    axes[1].hist(p_vals, bins=50, density=True, alpha=0.7, color='orange', edgecolor='darkorange')
+    axes[1].set_xlabel('p [dimensionless]')
+    axes[1].set_ylabel('Density')
+    axes[1].set_title(f'Posterior: p (curvature)\nMean = {np.mean(p_vals):.3f} ± {np.std(p_vals):.3f}')
+    axes[1].grid(True, alpha=0.3)
+    
+    p_mean = np.mean(p_vals)
+    axes[1].axvline(p_mean, color='red', linestyle='--', linewidth=2, label=f'Mean = {p_mean:.3f}')
+    axes[1].legend()
+    
+    plt.suptitle('VWC-Attenuation Model Parameters')
+    _savefig(out_path)
+
+def plot_vwc_predictions_vs_observations(vwc_obs, vwc_pred_samples, out_path):
+    """Plot VWC predictions vs observations."""
+    vwc_obs = vwc_obs.detach().cpu().numpy() if torch.is_tensor(vwc_obs) else np.array(vwc_obs)
+    vwc_pred_samples = vwc_pred_samples.detach().cpu().numpy() if torch.is_tensor(vwc_pred_samples) else np.array(vwc_pred_samples)
+    
+    vwc_mean = np.mean(vwc_pred_samples, axis=0)
+    vwc_std = np.std(vwc_pred_samples, axis=0)
+    
+    plt.figure(figsize=(8, 8))
+    
+    # 1:1 line
+    vwc_min, vwc_max = min(vwc_obs.min(), vwc_mean.min()), max(vwc_obs.max(), vwc_mean.max())
+    plt.plot([vwc_min, vwc_max], [vwc_min, vwc_max], 'k--', alpha=0.7, linewidth=2, label='1:1 line')
+    
+    # Error bars
+    plt.errorbar(vwc_obs, vwc_mean, yerr=2*vwc_std, fmt='o', capsize=4, alpha=0.7, 
+                color='blue', label='Predicted VWC ± 2σ')
+    
+    plt.xlabel('Observed VWC [fraction]')
+    plt.ylabel('Predicted VWC [fraction]')
+    plt.title('VWC Predictions vs Observations')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    plt.axis('equal')
+    
+    _savefig(out_path)
+
+# =================================================================================================================================== #
+# I/O HELPERS
+# =================================================================================================================================== #
+def _tensor_to_jsonable(obj):
+    """Convert tensors to JSON-serializable format."""
+    if isinstance(obj, torch.Tensor):
+        x = obj.detach().cpu().numpy()
+        return float(x) if x.ndim == 0 else x.tolist()
+    if isinstance(obj, np.ndarray):
+        return float(obj) if obj.ndim == 0 else obj.tolist()
+    if isinstance(obj, dict):
+        return {k: _tensor_to_jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_tensor_to_jsonable(v) for v in obj]
+    if isinstance(obj, (np.floating, np.integer)):
+        return obj.item()
+    return obj
+
+def save_json(path, payload):
+    """Save JSON with pretty formatting."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(_tensor_to_jsonable(payload), f, indent=2, ensure_ascii=False)
+
+def save_vwc_estimator(path, *, guide, mapping, model_closure, num_samples=5000):
+    """Save trained VWC estimator for deployment."""
+    summary = posterior_summary(guide, model_closure, num_samples=num_samples, site_names=["k", "p"])
+    
+    payload = {
+        "model_type": "vwc_attenuation_estimator",
+        "equation": "delta_alpha = k * (VWC/phi)^p",
+        "parameters": summary,
+        "mapping": mapping,
+        "num_samples": num_samples,
+        "porosity": mapping.get("porosity", DEFAULT_POROSITY)
+    }
+    
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(payload, path)
+    return str(path)
+
+# =================================================================================================================================== #
+# CLI
+# =================================================================================================================================== #
+def _parse_args():
+    p = argparse.ArgumentParser(description="VWC-Attenuation Estimator (Stage 3)")
+    
+    # Data
+    p.add_argument("--csv", type=str, required=True, 
+                   help="Path to CSV with alpha_wet estimates and VWC observations")
+    p.add_argument("--out_dir", type=str, default="artifacts_vwc_estimator", 
+                   help="Output directory")
+    
+    # Training
+    p.add_argument("--steps", type=int, default=4000, help="Total SVI steps")
+    p.add_argument("--lr", type=float, default=5e-3, help="Base learning rate")
+    p.add_argument("--seed", type=int, default=0, help="Random seed")
+    p.add_argument("--training_scheme", choices=["single", "three_phase"], default="three_phase")
+    p.add_argument("--quiet", action="store_true", help="Reduce output")
+    
+    # Model parameters
+    p.add_argument("--porosity", type=float, default=DEFAULT_POROSITY, 
+                   help=f"Soil porosity φ [default: {DEFAULT_POROSITY}]")
+    
+    # Sampling
+    p.add_argument("--posterior_samples", type=int, default=5000)
+    p.add_argument("--prediction_samples", type=int, default=1000)
+    
+    # MCMC
+    p.add_argument("--skip_mcmc", action="store_true", help="Skip MCMC training")
+    p.add_argument("--mcmc_samples", type=int, default=1500)
+    p.add_argument("--mcmc_warmup", type=int, default=800)
+    p.add_argument("--mcmc_chains", type=int, default=2)
+    p.add_argument("--mcmc_tree_depth", type=int, default=10)
+    
+    # Plotting
+    p.add_argument("--skip_plots", action="store_true", help="Skip figure generation")
+    
+    return p.parse_args()
+
+# =================================================================================================================================== #
+# MAIN
+# =================================================================================================================================== #
+def main():
+    args = _parse_args()
+    verbose = not args.quiet
+    
+    out_dir = Path(args.out_dir)
+    figs_dir = out_dir / "figures"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    figs_dir.mkdir(parents=True, exist_ok=True)
+    
+    if verbose:
+        print("\n" + "="*60)
+        print("VWC-ATTENUATION ESTIMATOR (STAGE 3)")
+        print("="*60)
+        print(f"Model: Δα(VWC) = k × (VWC/φ)^p")
+        print(f"Porosity φ = {args.porosity}")
+    
+    # Load data
+    df = load_alpha_wet_data(args.csv, verbose=verbose)
+    
+    # SVI Training
+    guide, mapping, tensors, train_info, model_closure = fit_vwc_estimator(
+        df,
+        total_steps=args.steps,
+        lr=args.lr,
+        seed=args.seed,
+        porosity=args.porosity,
+        training_scheme=args.training_scheme,
+        verbose=verbose
+    )
+    
+    if verbose:
+        print(f"\n[VWC-EST] Training completed in {train_info['timing']['total_time']:.1f}s")
+    
+    # Posterior analysis
+    with torch.no_grad():
+        # Posterior samples
+        predictive = Predictive(model_closure, guide=guide, num_samples=args.posterior_samples)
+        posterior_samples = predictive()
+        
+        # Posterior predictive samples
+        unconditioned_model = _build_vwc_model_unconditioned(tensors, porosity=args.porosity)
+        ppc_predictive = Predictive(unconditioned_model, guide=guide, num_samples=args.prediction_samples)
+        ppc_samples = ppc_predictive()
+    
+    # Extract parameter estimates
+    k_samples = posterior_samples["k"]
+    p_samples = posterior_samples["p"]
+    
+    k_mean = float(k_samples.mean())
+    k_std = float(k_samples.std())
+    p_mean = float(p_samples.mean())
+    p_std = float(p_samples.std())
+    
+    if verbose:
+        print(f"\n[RESULTS] Parameter estimates:")
+        print(f"  k (scale):     {k_mean:.4f} ± {k_std:.4f} Np/m")
+        print(f"  p (curvature): {p_mean:.3f} ± {p_std:.3f}")
+    
+    # VWC predictions
+    vwc_obs, alpha_wet_obs, alpha_wet_std, _ = tensors
+    alpha_wet_pred_samples = ppc_samples["alpha_wet_obs"]
+    
+    # Predict VWC from alpha_wet
+    vwc_pred_samples = predict_vwc_from_alpha_wet(
+        alpha_wet_obs, k_samples, p_samples, 
+        porosity=args.porosity, method="numerical"
+    )
+    
+    # Metrics
+    svi_metrics = compute_vwc_metrics(
+        vwc_obs, alpha_wet_obs, alpha_wet_pred_samples, vwc_pred_samples
+    )
+    
+    # MCMC Training (if not skipped)
+    mcmc_metrics = None
+    mcmc_timing = None
+    if not args.skip_mcmc:
+        mcmc, mcmc_samples, mcmc_timing = fit_mcmc_vwc_estimator(
+            tensors, model_closure,
+            num_samples=args.mcmc_samples,
+            num_warmup=args.mcmc_warmup,
+            num_chains=args.mcmc_chains,
+            max_tree_depth=args.mcmc_tree_depth,
+            seed=args.seed,
+            verbose=verbose
+        )
+        
+        # MCMC predictions
+        unconditioned_mcmc = _build_vwc_model_unconditioned(tensors, porosity=args.porosity)
+        mcmc_predictive = Predictive(unconditioned_mcmc, posterior_samples=mcmc_samples)
+        
+        with torch.no_grad():
+            mcmc_ppc = mcmc_predictive()
+        
+        mcmc_alpha_pred = mcmc_ppc["alpha_wet_obs"]
+        mcmc_vwc_pred = predict_vwc_from_alpha_wet(
+            alpha_wet_obs, mcmc_samples["k"], mcmc_samples["p"],
+            porosity=args.porosity, method="numerical"
+        )
+        
+        mcmc_metrics = compute_vwc_metrics(
+            vwc_obs, alpha_wet_obs, mcmc_alpha_pred, mcmc_vwc_pred
+        )
+        
+        if verbose:
+            print(f"[COMPARISON] Alpha_wet R² - SVI: {svi_metrics['alpha_wet_R2']:.3f}, MCMC: {mcmc_metrics['alpha_wet_R2']:.3f}")
+    
+    # Save results
+    run_summary = {
+        "args": vars(args),
+        "mapping": mapping,
+        "train_info": train_info,
+        "parameter_estimates": {
+            "k_mean": k_mean,
+            "k_std": k_std, 
+            "p_mean": p_mean,
+            "p_std": p_std
+        },
+        "svi_metrics": svi_metrics,
+        "mcmc_metrics": mcmc_metrics,
+        "mcmc_timing": mcmc_timing,
+        "model_equation": f"delta_alpha = {k_mean:.4f} * (VWC/{args.porosity})^{p_mean:.3f}"
+    }
+    
+    save_json(out_dir / "run_summary.json", run_summary)
+    
+    # Save estimator for deployment
+    estimator_path = save_vwc_estimator(
+        out_dir / "vwc_estimator.pt",
+        guide=guide,
+        mapping=mapping,
+        model_closure=model_closure,
+        num_samples=args.posterior_samples
+    )
+    
+    if verbose:
+        print(f"[OK] Saved VWC estimator to: {estimator_path}")
+    
+    # Plots
+    if not args.skip_plots:
+        plot_training_curve(
+            train_info["losses"], 
+            figs_dir / "training_curve.png", 
+            train_info.get("phase_ranges"),
+            " (VWC Estimator)"
+        )
+        
+        plot_vwc_attenuation_relationship(
+            vwc_obs, alpha_wet_obs, k_samples, p_samples,
+            porosity=args.porosity,
+            out_path=figs_dir / "vwc_attenuation_relationship.png"
+        )
+        
+        plot_parameter_posteriors(
+            k_samples, p_samples,
+            figs_dir / "parameter_posteriors.png"
+        )
+        
+        plot_vwc_predictions_vs_observations(
+            vwc_obs, vwc_pred_samples,
+            figs_dir / "vwc_predictions_vs_observations.png"
+        )
+        
+        if verbose:
+            print(f"[OK] Figures saved to: {figs_dir}")
+    
+    if verbose:
+        print(f"\n[OK] VWC estimator training completed!")
+        print(f"[OK] Final model: Δα(VWC) = {k_mean:.4f} × (VWC/{args.porosity})^{p_mean:.3f}")
+        print(f"[OK] Results saved to: {out_dir}")
+
+if __name__ == "__main__":
+    main()

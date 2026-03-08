@@ -1,18 +1,8 @@
 # 1. Prepare data
 python preprocess_for_baseline.py
 
+
 # 2. Run baseline regression
-python backend/vwc_estimator/baseline_regression.py --csv processed_dry_soil_data.csv --out_dir ./artifacts_baseline_dry --steps 10000 --lr 4e-3 --training_scheme three_phase --seed 42 --force_monostatic --keep_only_ant 2 --learn_rssi_offset --replica_M 100 --rssi_resolution_db 1.0 --posterior_samples 6000 --ppc_samples 1200 --ppc_color_by frequencyMhz -
--write_flags_md
-
-# 3. Regression Wet
-python backend/vwc_estimator/full_regression.py --csv processed_wet_soil_data.csv --out_dir ./artifacts_full_reg --steps 10000 --lr 4e-3 --training_scheme three_phase --seed 42 --force_monostatic --keep_only_ant 2 --learn_rssi_offset --replica_M 40 --rssi_resolution_db 1.0 --posterior_samples 6000 --ppc_samples 1200 --ppc_color_by frequencyMhz --write_flags_md
-
-
-python backend/vwc_estimator/full_regression.py --csv processed_wet_soil_data.csv --stage1_posterior ./artifacts_baseline_dry/posterior_stage1_dry.pt --out_dir ./artifacts_stage2_wet --phi 0.45 --steps 10000 --lr 4e-3 --training_scheme three_phase --replica_M 40 --ppc_samples 1000 --write_flags_md
-
-
-
 python backend/vwc_estimator/baseline_regression.py \
   --csv processed_dry_soil_data.csv \
   --out_dir ./artifacts_baseline_dry \
@@ -23,7 +13,7 @@ python backend/vwc_estimator/baseline_regression.py \
   --force_monostatic \
   --keep_only_ant 2 \
   --learn_rssi_offset \
-  --replica_M 100 \
+  --replica_M 190 \
   --rssi_resolution_db 1.0 \
   --posterior_samples 6000 \
   --ppc_samples 1200 \
@@ -35,24 +25,11 @@ python backend/vwc_estimator/baseline_regression.py \
   --mcmc_tree_depth 10
 
 
-
-  python backend/vwc_estimator/full_regression.py \
-  --csv processed_wet_soil_data.csv \
-  --stage1_posterior ./artifacts_baseline_dry/posterior_stage1_dry.pt \
-  --out_dir ./artifacts_stage2_wet \
-  --phi 0.45 \
-  --steps 10000 \
-  --lr 4e-3 \
-  --training_scheme three_phase \
-  --replica_M 40 \
-  --ppc_samples 1000 \
-  --write_flags_md \
-  --mcmc_samples 2000 \
-  --mcmc_warmup 1000 \
-  --mcmc_chains 2 \
-  --mcmc_tree_depth 10
+# 3. Prepara wet data
+python full_preprocess.py
 
 
+# 4. Run wet regression
 python backend/vwc_estimator/full_regression_new.py \
   --csv processed_wet_soil_data.csv \
   --stage1_posterior ./artifacts_baseline_dry/posterior_stage1_dry.pt \
@@ -67,3 +44,45 @@ python backend/vwc_estimator/full_regression_new.py \
   --mcmc_warmup 1000 \
   --mcmc_chains 2 \
   --mcmc_tree_depth 10
+
+
+# 5. Preprocess differential model 
+# Process both datasets
+python differential_preprocess.py --mode both --out_dir ./
+
+# Or just dry soil
+python differential_preprocess.py --mode dry
+
+
+# 6. Run differential model 
+# Stage 1: Dry soil calibration
+python differential_regression.py \
+  --stage dry \
+  --csv processed_differential_dry_data.csv \
+  --out_dir ./artifacts_differential_stage1 \
+  --steps 6000 --lr 5e-3
+
+# Stage 2: Wet soil estimation  
+python differential_regression.py \
+  --stage wet \
+  --csv processed_differential_wet_data.csv \
+  --stage1_posterior ./artifacts_differential_stage1/posterior_differential_stage1_dry.pt \
+  --out_dir ./artifacts_differential_stage2 \
+  --steps 6000 --lr 5e-3
+
+
+  # 7. VWC Estimator
+  python vwc_estimator.py \
+  --csv alpha_wet_vwc_data.csv \
+  --out_dir ./artifacts_vwc_estimator \
+  --steps 4000 --lr 5e-3 \
+  --porosity 0.45 \
+  --training_scheme three_phase \
+  --posterior_samples 5000 \
+  --prediction_samples 1000 \
+  --mcmc_samples 1500 \
+  --mcmc_warmup 800 \
+  --mcmc_chains 2
+
+
+  python main_pipeline.py --out_dir ./pipeline_results --train_split 0.9 --seed 42

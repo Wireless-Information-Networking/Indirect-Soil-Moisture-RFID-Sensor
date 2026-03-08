@@ -760,31 +760,32 @@ def fit_mcmc_alternative(df: pd.DataFrame, model_stage, tensors, model_closure, 
         print(f"\n[MCMC-{stage_name.upper()}] Starting MCMC inference...")
         print(f"    Samples per chain: {num_samples}")
         print(f"    Warmup samples: {num_warmup}") 
-        print(f"    Number of chains: {num_chains}")
-        print(f"    Max tree depth: {max_tree_depth}")
+        print(f"    Note: Using single chain to avoid multiprocessing issues on Windows")
     
     pyro.set_rng_seed(seed)
     pyro.clear_param_store()
     
-    # Initialize model
     start_time = time.time()
+    
+    # Force single chain and increase samples to compensate
+    effective_samples = num_samples * num_chains
+    
     nuts_kernel = NUTS(model_closure, 
                       max_tree_depth=max_tree_depth,
-                      jit_compile=True,
+                      jit_compile=False,  # Disable to avoid issues
                       ignore_jit_warnings=True)
     
     mcmc = MCMC(nuts_kernel,
-               num_samples=num_samples,
+               num_samples=effective_samples,  # Multiply samples to compensate
                warmup_steps=num_warmup, 
-               num_chains=num_chains,
-               mp_context="spawn" if num_chains > 1 else None)
+               num_chains=1,  # Force single chain
+               mp_context=None)  # Disable multiprocessing
     
-    # Run MCMC
     warmup_start = time.time()
     if verbose:
         print(f"[MCMC-{stage_name.upper()}] Running MCMC sampling...")
     
-    mcmc.run()
+    mcmc.run()  # No arguments - let model_closure handle data
     
     end_time = time.time()
     
@@ -796,48 +797,92 @@ def fit_mcmc_alternative(df: pd.DataFrame, model_stage, tensors, model_closure, 
         "total_time": end_time - start_time,
         "setup_time": warmup_start - start_time,
         "sampling_time": end_time - warmup_start,
-        "samples_per_second": (num_samples * num_chains) / (end_time - warmup_start),
+        "samples_per_second": effective_samples / (end_time - warmup_start),
         "num_samples": num_samples,
         "num_chains": num_chains,
-        "num_warmup": num_warmup,
-        "effective_samples": num_samples * num_chains
+        "effective_chains": 1,  # Actual chains used
+        "effective_samples": effective_samples,
+        "num_warmup": num_warmup
     }
     
     if verbose:
         print(f"[MCMC-{stage_name.upper()}] Completed!")
         print(f"    Total time: {timing_info['total_time']:.1f}s")
-        print(f"    Sampling rate: {timing_info['samples_per_second']:.1f} samples/sec")
         print(f"    Effective samples: {timing_info['effective_samples']}")
     
     return mcmc, samples, timing_info
 
 
-def mcmc_posterior_predictive(mcmc, model_closure, tensors, *, ns_subsample=500, stage="stage1"):
+def mcmc_posterior_predictive_fixed(mcmc, tensors, *, 
+                                   tie_rx_to_tx=True, learn_rssi_offset=False,
+                                   rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1,
+                                   ns_subsample=500, stage="stage1"):
     """
-    Posterior predictive sampling from MCMC results.
-    
-    Args:
-        mcmc: Trained MCMC object
-        model_closure: Model closure 
-        tensors: Model tensors
-        ns_subsample: Number of posterior samples to use
-        stage: Stage identifier
-        
-    Returns:
-        Dictionary with predictive results
+    Fixed MCMC posterior predictive that uses the SAME physics model as SVI.
     """
     samples = mcmc.get_samples()
     
-    # Subsample if we have more samples than requested
+    # Subsample if needed
     total_samples = len(list(samples.values())[0])
     if total_samples > ns_subsample:
         indices = torch.randperm(total_samples)[:ns_subsample]
         samples = {k: v[indices] for k, v in samples.items()}
     
-    # Generate predictions
-    predictive = Predictive(model_closure, posterior_samples=samples, num_samples=None)
-    with torch.no_grad():
-        predictions = predictive()
+    # Extract tensors (same as SVI)
+    y, ptx, lam, D, depth, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T = tensors
+    
+    # MANUALLY generate predictions using the SAME physics model as SVI
+    mu_samples = []
+    y_samples = []
+    
+    for i in range(len(list(samples.values())[0])):
+        # Extract parameters for this sample
+        beta = samples['beta'][i]
+        lpol = samples['L_pol'][i] 
+        alpha_dry = samples['alpha_dry'][i]
+        sigma_rx = samples['sigma_rx'][i]
+        
+        G_TX = samples['G_TX'][i]
+        C_TX = samples['C_TX'][i]
+        RCS_tag = samples['RCS_tag'][i]
+        
+        # Get equipment parameters for each measurement
+        gtx = G_TX.index_select(0, tx_idx)
+        clt = C_TX.index_select(0, tx_idx)
+        rcs = RCS_tag.index_select(0, tag_idx)
+        
+        # Use SAME physics predictor as SVI
+        mu = mu_dry_predictor(
+            ptx_dbm=ptx, gtx_db=gtx, cl_db=clt, rcs_db=rcs,
+            D=D, lam=lam, beta=beta, lpol=lpol, 
+            alpha_dry=alpha_dry, depth=depth
+        )
+        
+        # Add RSSI offset if used
+        if learn_rssi_offset and 'alpha_rx' in samples:
+            alpha_rx = samples['alpha_rx'][i].index_select(0, rx_idx)
+            mu = mu + alpha_rx
+        
+        # Sample observations
+        if sigma_emp is not None:
+            sigma_total = torch.sqrt(sigma_rx**2 + sigma_emp**2)
+        else:
+            sigma_total = sigma_rx
+            
+        y_draw = torch.distributions.Normal(mu, sigma_total).sample()
+        
+        mu_samples.append(mu)
+        y_samples.append(y_draw)
+    
+    # Stack results
+    mu_stack = torch.stack(mu_samples, dim=0)  # [n_samples, N]
+    y_stack = torch.stack(y_samples, dim=0)
+    
+    # Create predictions dict compatible with your metrics
+    predictions = {
+        'y': y_stack,
+        'mu': mu_stack
+    }
     
     return predictions, samples
 # =================================================================================================================================== #
@@ -1935,9 +1980,15 @@ def main():
             stage_name="stage1"
         )
         
-        # MCMC Posterior predictive
-        mcmc_predictions, mcmc_posterior_samples = mcmc_posterior_predictive(
-            mcmc, model_closure, tensors, ns_subsample=args.ppc_samples, stage="stage1"
+        # FIXED: Use the corrected MCMC posterior predictive
+        mcmc_predictions, mcmc_posterior_samples = mcmc_posterior_predictive_fixed(
+            mcmc, tensors, 
+            tie_rx_to_tx=True,  # Same as SVI
+            learn_rssi_offset=args.learn_rssi_offset,  # Same as SVI
+            rssi_resolution_db=args.rssi_resolution_db,  # Same as SVI
+            replica_M=args.replica_M,  # Same as SVI
+            ns_subsample=args.ppc_samples, 
+            stage="stage1"
         )
         
         # Extract MCMC predictive results

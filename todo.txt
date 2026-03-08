@@ -1,7 +1,5 @@
 3. Comment and format code correctly
 
-4 . Differential Model
-
-6. model for VWC from delta alpha
-
 7. Full pipeline with train/test split
+
+8. Improve plotting aesthetics

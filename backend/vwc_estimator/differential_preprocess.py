@@ -33,7 +33,7 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
     df_tag["distance_bin"] = (df_tag["distance"] / bin_d).round() * bin_d
     
     # Aggregate by measurement conditions
-    agg_cols = ["distance_bin", "antenna", "power_dbm", "frequencyMhz"]
+    agg_cols = ["distance_bin", "antenna", "power_dbm", "frequencyMHz"]
     if "vwc" in df_tag.columns:
         agg_cols.append("vwc")
     
@@ -49,7 +49,7 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
     
     # Flatten column names
     df_agg.columns = [
-        "distance_bin", "antenna", "power_dbm", "frequencyMhz"] + (
+        "distance_bin", "antenna", "power_dbm", "frequencyMHz"] + (
         ["vwc"] if "vwc" in agg_cols else []
     ) + [
         "rssi_mean", "rssi_std", "n_measurements", 
@@ -110,7 +110,7 @@ def prepare_differential_dry_data():
     print(f"[INFO] Processed data - Shallow: {len(df_shallow)} points, Deep: {len(df_deep)} points")
     
     # Merge on matching measurement conditions
-    merge_cols = ["distance", "antenna", "power_dbm", "frequencyMhz"]
+    merge_cols = ["distance", "antenna", "power_dbm", "frequencyMHz"]
     
     df_diff = df_shallow.merge(
         df_deep, 
@@ -136,7 +136,7 @@ def prepare_differential_dry_data():
     # Keep essential columns
     keep_cols = [
         "delta_rssi", "depth_diff", "distance", "antenna", 
-        "power_dbm", "frequencyMhz", "lambda_shallow", "sigma_diff_emp",
+        "power_dbm", "frequencyMHz", "lambda_shallow", "sigma_diff_emp",
         "n_shallow", "n_deep"
     ]
     
@@ -194,7 +194,7 @@ def prepare_differential_wet_data():
     print(f"[INFO] Processed VWC data - Shallow: {len(df_shallow)} points, Deep: {len(df_deep)} points")
     
     # Merge on measurement conditions including VWC
-    merge_cols = ["distance", "antenna", "power_dbm", "frequencyMhz", "vwc"]
+    merge_cols = ["distance", "antenna", "power_dbm", "frequencyMHz", "vwc"]
     
     df_diff = df_shallow.merge(
         df_deep,
@@ -220,7 +220,7 @@ def prepare_differential_wet_data():
     # Keep essential columns
     keep_cols = [
         "delta_rssi", "depth_diff", "vwc", "distance", "antenna",
-        "power_dbm", "frequencyMhz", "lambda_shallow", "sigma_diff_emp", 
+        "power_dbm", "frequencyMHz", "lambda_shallow", "sigma_diff_emp", 
         "n_shallow", "n_deep"
     ]
     

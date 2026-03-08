@@ -58,7 +58,7 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
     
     # Calculate empirical observation noise
     df_agg["sigma_obs_emp"] = df_agg["rssi_std"] / np.sqrt(df_agg["n_measurements"])
-    df_agg["sigma_obs_emp"] = df_agg["sigma_obs_emp"].fillna(1.0).clamp(lower=0.1)
+    df_agg["sigma_obs_emp"] = df_agg["sigma_obs_emp"].fillna(1.0).clip(lower=0.1)
     
     # Clean up
     df_agg = df_agg.rename(columns={"rssi_mean": "rssi", "n_measurements": "n"})

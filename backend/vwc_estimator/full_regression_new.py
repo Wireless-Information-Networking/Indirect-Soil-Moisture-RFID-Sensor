@@ -1209,7 +1209,15 @@ def main():
     
     # Generate SVI posterior predictive samples
     svi_ppc = posterior_predictive_stage2_direct(df=df, guide=guide, mapping=mapping, ns=args.ppc_samples)
-    svi_metrics = validation_metrics(svi_ppc['tensors'][0], svi_ppc['y_mean'], svi_ppc['y_lo'], svi_ppc['y_hi'])
+    y_true = svi_ppc['meta']['y_true']
+    
+    # Calculate validation metrics
+    svi_metrics = validation_metrics(
+        y_true, 
+        svi_ppc['y_mean'], 
+        svi_ppc['y_lo'], 
+        svi_ppc['y_hi']
+    )
     
     # Export delta-alpha estimates
     delta_alpha_csv = out_dir / 'delta_alpha_direct_estimates.csv'

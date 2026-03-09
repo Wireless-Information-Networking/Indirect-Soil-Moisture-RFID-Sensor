@@ -191,7 +191,7 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
                                    rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1):
     """
     Stage 2: Direct estimation of delta_alpha from wet soil RSSI measurements.
-    FIXED: Groups delta_alpha by VWC levels since it's VWC-dependent.
+    FIXED: Properly handles VWC-to-index mapping.
     """
     N = len(ptx_meas) if y_rssi is None else len(y_rssi)
     
@@ -214,21 +214,22 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
     ctx_loc, ctx_sd = _expand_stats_or_fallback('C_TX', TXA, 3.0, 2.5, stage1_payload)
     
     with pyro.plate('tag_plate', T):
-        RCS_tag = pyro.sample('RCS_tag', dist.Normal(rcs_loc, rcs_sd.clamp_min(1e-6)))
+        rcs_tag = pyro.sample('RCS_tag', dist.Normal(rcs_loc, rcs_sd.clamp_min(1e-6)))
+        
     with pyro.plate('tx_ant_plate', TXA):
-        G_TX = pyro.sample('G_TX', dist.Normal(gtx_loc, gtx_sd.clamp_min(1e-6)))
-        C_TX = pyro.sample('C_TX', dist.Normal(ctx_loc, ctx_sd.clamp_min(1e-6)))
+        gtx_db = pyro.sample('G_TX', dist.Normal(gtx_loc, gtx_sd.clamp_min(1e-6)))
+        cl_db = pyro.sample('C_TX', dist.Normal(ctx_loc, ctx_sd.clamp_min(1e-6)))
     
     # RX antenna handling
     if tie_rx_to_tx:
-        G_RX = G_TX  # Use same gains
-        C_RX = C_TX  # Use same cable losses
+        grx_db = gtx_db
+        crx_db = cl_db
     else:
         grx_loc, grx_sd = _expand_stats_or_fallback('G_RX', RXA, 6.0, 2.0, stage1_payload)
         crx_loc, crx_sd = _expand_stats_or_fallback('C_RX', RXA, 3.0, 2.5, stage1_payload)
         with pyro.plate('rx_ant_plate', RXA):
-            G_RX = pyro.sample('G_RX', dist.Normal(grx_loc, grx_sd.clamp_min(1e-6)))
-            C_RX = pyro.sample('C_RX', dist.Normal(crx_loc, crx_sd.clamp_min(1e-6)))
+            grx_db = pyro.sample('G_RX', dist.Normal(grx_loc, grx_sd.clamp_min(1e-6)))
+            crx_db = pyro.sample('C_RX', dist.Normal(crx_loc, crx_sd.clamp_min(1e-6)))
 
     # Noise model
     sigma0_default = torch.tensor(float(rssi_resolution_db)/np.sqrt(12.0*max(int(replica_M),1)))
@@ -236,75 +237,60 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
 
     # RSSI offset calibration
     if learn_rssi_offset:
-        rssi_offset_loc, rssi_offset_sd = _expand_stats_or_fallback('RSSI_offset', RXA, 0.0, 3.0, stage1_payload)
-        with pyro.plate('rssi_offset_plate', RXA):
-            rssi_offset_db = pyro.sample('RSSI_offset', dist.Normal(rssi_offset_loc, rssi_offset_sd.clamp_min(1e-6)))
+        offset_rx = pyro.sample('offset_rx', dist.Normal(torch.zeros(RXA), torch.ones(RXA)))
     else:
-        rssi_offset_db = torch.zeros(RXA)
+        offset_rx = torch.zeros(RXA)
 
-    # KEY FIX: Map VWC values to exact discrete levels
+    # FIXED VWC MAPPING: Use actual unique VWC values from the data
     vwc_values = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
-
-    # Define your exact VWC levels
-    target_vwc_levels = torch.tensor([4.0, 8.0, 12.0, 16.0, 20.0])
-
-    # Map each observation to the nearest target VWC level
-    vwc_discrete = torch.zeros_like(vwc_values)
-    for target_vwc in target_vwc_levels:
-        mask = torch.abs(vwc_values - target_vwc) < 0.5  # Within ±0.5% tolerance
-        vwc_discrete[mask] = target_vwc
-
-    # Use the predefined discrete levels
-    unique_vwc = target_vwc_levels
-    n_vwc_levels = len(unique_vwc)
     
-    # Sample delta_alpha for each VWC level
+    # Get unique VWC values from actual data (rounded for stability)
+    unique_vwc_vals = torch.unique(torch.round(vwc_values * 100) / 100)  # Round to 2 decimal places
+    n_vwc_levels = len(unique_vwc_vals)
+    
+    # Sample delta_alpha for each ACTUAL VWC level found in data
     with pyro.plate('vwc_levels_plate', n_vwc_levels):
-        delta_alpha_per_vwc = pyro.sample('delta_alpha_vwc', dist.HalfNormal(torch.tensor(0.05)))
+        delta_alpha_levels = pyro.sample('delta_alpha_direct', dist.HalfNormal(torch.tensor(0.1).expand(n_vwc_levels)))
     
-    # Create mapping from VWC to delta_alpha
+    # Create mapping from VWC values to indices
     vwc_to_idx = {}
-    for i, vwc_val in enumerate(unique_vwc):
-        vwc_to_idx[float(vwc_val)] = i
+    for i, vwc_val in enumerate(unique_vwc_vals):
+        vwc_key = float(vwc_val.item())
+        vwc_to_idx[vwc_key] = i
     
     with pyro.plate('data_plate', N):
-        # Map each observation to its VWC-specific delta_alpha
-        delta_alpha_obs = torch.zeros(N)
+        # Map each observation to its VWC level
+        delta_alpha_per_obs = torch.zeros(N)
         for i in range(N):
-            vwc_key = float(vwc_discrete[i])
-            vwc_idx = vwc_to_idx[vwc_key]
-            delta_alpha_obs[i] = delta_alpha_per_vwc[vwc_idx]
+            vwc_val_rounded = float(torch.round(vwc_values[i] * 100) / 100)
+            if vwc_val_rounded in vwc_to_idx:
+                vwc_idx = vwc_to_idx[vwc_val_rounded]
+                delta_alpha_per_obs[i] = delta_alpha_levels[vwc_idx]
+            else:
+                # Fallback: use nearest VWC level
+                diffs = torch.abs(unique_vwc_vals - vwc_values[i])
+                nearest_idx = torch.argmin(diffs)
+                delta_alpha_per_obs[i] = delta_alpha_levels[nearest_idx]
         
-        # Store for analysis
-        pyro.deterministic('delta_alpha_direct', delta_alpha_obs)
+        # Total attenuation
+        total_alpha = alpha_dry + delta_alpha_per_obs
         
-        # Sample true TX power
-        P_TX_true = pyro.sample('P_TX', dist.Normal(ptx_meas, torch.tensor(1.0)))
-        
-        # Get equipment parameters for this measurement
-        gtx = G_TX[tx_idx] if tie_rx_to_tx else G_TX[tx_idx]
-        grx = G_TX[rx_idx] if tie_rx_to_tx else G_RX[rx_idx]
-        cltx = C_TX[tx_idx] if tie_rx_to_tx else C_TX[tx_idx]
-        clrx = C_TX[rx_idx] if tie_rx_to_tx else C_RX[rx_idx]
-        rcs = RCS_tag[tag_idx]
-        
-        # Physical model: wet soil RSSI prediction
-        total_alpha = alpha_dry + delta_alpha_obs
-        mu = mu_wet_predictor_direct(P_TX_true, gtx + grx, cltx + clrx, rcs, D, lam, beta, lpol, total_alpha, depth)
-        
-        # Add RSSI offset if learning it
-        if learn_rssi_offset: 
-            mu = mu + rssi_offset_db[rx_idx]
+        # Physics prediction
+        mu_pred = mu_wet_predictor_direct(
+            ptx_meas, gtx_db[tx_idx], (cl_db[tx_idx] + crx_db[rx_idx])/2, 
+            rcs_tag[tag_idx], D, lam, beta, lpol, total_alpha, depth
+        ) + offset_rx[rx_idx]
         
         # Observation model
-        sigma_total = torch.sqrt(sigma_rx**2 + sigma_emp**2) if sigma_emp is not None else sigma_rx.expand(N)
+        if sigma_emp is not None:
+            sigma_obs = torch.sqrt(sigma_rx**2 + sigma_emp**2)
+        else:
+            sigma_obs = sigma_rx.expand(N)
         
         if y_rssi is not None:
-            # Training: condition on observed RSSI
-            pyro.sample('y', dist.Normal(mu, sigma_total), obs=y_rssi)
+            pyro.sample("obs", dist.Normal(mu_pred, sigma_obs.clamp_min(1e-4)), obs=y_rssi)
         else:
-            # Prediction: sample from model
-            return pyro.sample('y', dist.Normal(mu, sigma_total))
+            return pyro.sample("obs", dist.Normal(mu_pred, sigma_obs.clamp_min(1e-4)))
 
 # ------------------------------------------------------------ TRAINING CORE -------------------------------------------------------- #
 def _build_stage2_model_closure_direct(tensors, *, stage1_payload, tie_rx_to_tx=True, 

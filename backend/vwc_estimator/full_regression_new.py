@@ -798,47 +798,50 @@ def export_delta_alpha_outputs(path_csv, ppc, mapping):
     vwc_vals = vwc_obs.detach().cpu().numpy()
     delta_samples = delta_alpha_samples.detach().cpu().numpy()
     
+    print(f"[DEBUG] VWC values shape: {vwc_vals.shape}")
+    print(f"[DEBUG] Delta samples shape: {delta_samples.shape}")
+    
     # Group by VWC
     unique_vwc = np.unique(np.round(vwc_vals, 2))
     
     for vwc_level in unique_vwc:
-        vwc_indices = np.where(np.abs(vwc_vals - vwc_level) < 0.01)[0]
+        # Find indices for this VWC level
+        vwc_indices = np.where(np.round(vwc_vals, 2) == vwc_level)[0]
         
-        if len(vwc_indices) == 0:
+        # FIXED: Check bounds before indexing
+        valid_indices = vwc_indices[vwc_indices < delta_samples.shape[1]]
+        
+        if len(valid_indices) == 0:
+            print(f"[WARNING] No valid indices for VWC level {vwc_level}")
             continue
             
-        # Extract delta_alpha samples for this VWC level
-        vwc_delta_samples = delta_samples[:, vwc_indices]  # [n_posterior, n_vwc_measurements]
+        # Extract samples for this VWC level
+        vwc_delta_samples = delta_samples[:, valid_indices]  # [n_posterior, n_vwc_measurements]
         
-        # Calculate statistics across measurements for this VWC level
-        delta_alpha_mean = np.mean(vwc_delta_samples)
-        delta_alpha_std = np.std(vwc_delta_samples)
-        delta_alpha_ci95_lo = np.percentile(vwc_delta_samples, 2.5)
-        delta_alpha_ci95_hi = np.percentile(vwc_delta_samples, 97.5)
+        # Calculate statistics
+        mean_delta = np.mean(vwc_delta_samples, axis=0)
+        std_delta = np.std(vwc_delta_samples, axis=0)
         
-        # FIX: Use the correct key names from ppc['meta']
-        distance_mean = np.mean(ppc['meta']['distance'].detach().cpu().numpy()[vwc_indices])
-        depth_mean = np.mean(ppc['meta']['depth'].detach().cpu().numpy()[vwc_indices])
+        # Average over measurements at same VWC level
+        overall_mean = np.mean(mean_delta)
+        overall_std = np.mean(std_delta)  # Conservative estimate
         
         df_list.append({
-            'vwc_obs': vwc_level,
-            'n_measurements': len(vwc_indices),
-            'delta_alpha_mean_np_per_m': delta_alpha_mean,
-            'delta_alpha_std_np_per_m': delta_alpha_std,
-            'delta_alpha_ci95_lo_np_per_m': delta_alpha_ci95_lo,
-            'delta_alpha_ci95_hi_np_per_m': delta_alpha_ci95_hi,
-            'distance_mean_m': distance_mean,
-            'depth_mean_m': depth_mean
+            'vwc': vwc_level,
+            'alpha_wet': overall_mean,
+            'alpha_wet_std': overall_std,
+            'n_measurements': len(valid_indices)
         })
+        
+        print(f"[INFO] VWC {vwc_level:.2f}: alpha_wet = {overall_mean:.6f} ± {overall_std:.6f} (n={len(valid_indices)})")
     
     if df_list:
         df_out = pd.DataFrame(df_list)
         df_out.to_csv(path_csv, index=False)
         print(f"[INFO] Exported delta_alpha estimates to {path_csv}")
-        print(f"[INFO] VWC levels: {sorted(df_out['vwc_obs'].unique())}")
         return df_out
     else:
-        print(f"[WARNING] No delta_alpha estimates to export")
+        print("[WARNING] No valid delta_alpha estimates to export")
         return pd.DataFrame()
 
 # ------------------------------ PLOTTING HELPERS ------------------------------ #

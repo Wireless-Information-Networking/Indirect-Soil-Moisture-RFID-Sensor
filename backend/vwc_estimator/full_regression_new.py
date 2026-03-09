@@ -242,13 +242,12 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
     else:
         rssi_offset_db = torch.zeros(RXA)
 
-    # KEY FIX: Group delta_alpha by VWC levels
-    # Convert VWC to percentage if needed and round to avoid floating point issues
+    # KEY FIX: Group delta_alpha by VWC levels - use aggressive rounding to discrete levels
     vwc_values = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
-    vwc_rounded = torch.round(vwc_values * 100) / 100  # Round to 2 decimal places
-    
-    # Get unique VWC levels
-    unique_vwc = torch.unique(vwc_rounded, sorted=True)
+    vwc_discrete = torch.round(vwc_values).float()  # Round to nearest integer
+
+    # Get unique VWC levels (should be exactly [4.0, 8.0, 12.0, 16.0, 20.0])
+    unique_vwc = torch.unique(vwc_discrete, sorted=True)
     n_vwc_levels = len(unique_vwc)
     
     # Sample delta_alpha for each VWC level
@@ -264,7 +263,7 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
         # Map each observation to its VWC-specific delta_alpha
         delta_alpha_obs = torch.zeros(N)
         for i in range(N):
-            vwc_key = float(vwc_rounded[i])
+            vwc_key = float(vwc_discrete[i])
             vwc_idx = vwc_to_idx[vwc_key]
             delta_alpha_obs[i] = delta_alpha_per_vwc[vwc_idx]
         

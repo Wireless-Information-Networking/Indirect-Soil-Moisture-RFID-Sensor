@@ -866,7 +866,7 @@ def plot_training_curve(losses, out_path, phase_ranges=None, smoothing_window=10
 
 def plot_delta_alpha_vs_vwc_direct(ppc, out_path, max_points_scatter=4000):
     """Plot direct delta-alpha estimates vs VWC."""
-    v=ppc['tensors'][5].detach().cpu().numpy()
+    v = ppc['meta']['vwc_obs'].detach().cpu().numpy()
     m=ppc['delta_alpha_mean'].detach().cpu().numpy()
     l=ppc['delta_alpha_lo'].detach().cpu().numpy()
     h=ppc['delta_alpha_hi'].detach().cpu().numpy()

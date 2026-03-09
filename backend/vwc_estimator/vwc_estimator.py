@@ -153,21 +153,27 @@ def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEF
     N = len(vwc_obs)
     
     # Priors based on physical expectations
-    k = pyro.sample("k", dist.HalfNormal(torch.tensor(0.1)))  # Attenuation scale
+    k = pyro.sample("k", dist.HalfNormal(torch.tensor(0.05)))  # Attenuation scale
     
     # Curvature exponent: p ≥ 1, with prior centered at 2.0 (square-law like)
-    p_unconstrained = pyro.sample("p_unconstrained", dist.Normal(torch.tensor(2.0), torch.tensor(1.0)))
+    p_unconstrained = pyro.sample("p_unconstrained", dist.Normal(torch.tensor(1.5), torch.tensor(0.5)))
     p = torch.nn.functional.softplus(p_unconstrained) + 1.0  # Ensures p ≥ 1
     
     # Store constrained parameter
     pyro.deterministic("p", p)
+
+    # FIXED: Add observation noise term to prevent overfitting
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.01)))
     
     with pyro.plate("data_plate", N):
         # VWC-attenuation relationship
         alpha_wet_pred = delta_alpha_vwc_model(vwc_obs, k, p, porosity)
+
+        # FIXED: Combined uncertainty (model + observation)
+        total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2)
         
         # Likelihood with heteroskedastic noise
-        pyro.sample("alpha_wet_obs", dist.Normal(alpha_wet_pred, alpha_wet_std), obs=alpha_wet_obs)
+        pyro.sample("alpha_wet", dist.Normal(alpha_wet_pred, total_std), obs=alpha_wet_obs)
 
 def model_vwc_attenuation_unconditioned(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
     """Unconditioned version for posterior predictive sampling."""

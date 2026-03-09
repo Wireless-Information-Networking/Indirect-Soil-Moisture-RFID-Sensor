@@ -529,21 +529,50 @@ def evaluate_regular_pipeline_on_test(config: PipelineConfig, logger: PipelineLo
                     "r2": vwc_results.get('vwc_r2')
                 }
             
+            # FIXED: Save the test results to file
+            test_results_path = config.regular_vwc_dir / "test_evaluation.json"
+            test_results_path.parent.mkdir(parents=True, exist_ok=True)
+            
+            import json
+            with open(test_results_path, 'w') as f:
+                json.dump(overall_results, f, indent=2, default=str)
+            
+            logger.info(f"Test results saved to: {test_results_path}", "REGULAR_TEST")
+            
             return overall_results
         else:
-            return {
+            # Save failed results too
+            failed_results = {
                 "completed": False,
                 "error": "No test evaluations completed successfully",
                 "individual_results": test_results,
                 "test_datasets_found": list(test_datasets.keys())
             }
             
+            test_results_path = config.regular_vwc_dir / "test_evaluation.json"
+            test_results_path.parent.mkdir(parents=True, exist_ok=True)
+            
+            with open(test_results_path, 'w') as f:
+                json.dump(failed_results, f, indent=2, default=str)
+            
+            return failed_results
+            
     except Exception as e:
         logger.error(f"Regular pipeline test evaluation failed: {e}", "REGULAR_TEST")
-        return {
+        
+        # Save error results
+        error_results = {
             "completed": False,
             "error": str(e)
         }
+        
+        test_results_path = config.regular_vwc_dir / "test_evaluation.json"
+        test_results_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        with open(test_results_path, 'w') as f:
+            json.dump(error_results, f, indent=2, default=str)
+        
+        return error_results
     
 def evaluate_differential_pipeline_on_test(config: PipelineConfig, logger: PipelineLogger):
     """REAL evaluation of the differential pipeline on test data."""

@@ -241,36 +241,20 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
     else:
         offset_rx = torch.zeros(RXA)
 
-    # FIXED VWC MAPPING: Use actual unique VWC values from the data
     vwc_values = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
     
-    # Get unique VWC values from actual data (rounded for stability)
-    unique_vwc_vals = torch.unique(torch.round(vwc_values * 100) / 100)  # Round to 2 decimal places
-    n_vwc_levels = len(unique_vwc_vals)
-    
-    # Sample delta_alpha for each ACTUAL VWC level found in data
-    with pyro.plate('vwc_levels_plate', n_vwc_levels):
-        delta_alpha_levels = pyro.sample('delta_alpha_direct', dist.HalfNormal(torch.tensor(0.1).expand(n_vwc_levels)))
-    
-    # Create mapping from VWC values to indices
-    vwc_to_idx = {}
-    for i, vwc_val in enumerate(unique_vwc_vals):
-        vwc_key = float(vwc_val.item())
-        vwc_to_idx[vwc_key] = i
-    
+    # Instead of grouping by unique values, sample one delta_alpha PER MEASUREMENT
+    # This preserves all your data points
     with pyro.plate('data_plate', N):
-        # Map each observation to its VWC level
-        delta_alpha_per_obs = torch.zeros(N)
-        for i in range(N):
-            vwc_val_rounded = float(torch.round(vwc_values[i] * 100) / 100)
-            if vwc_val_rounded in vwc_to_idx:
-                vwc_idx = vwc_to_idx[vwc_val_rounded]
-                delta_alpha_per_obs[i] = delta_alpha_levels[vwc_idx]
-            else:
-                # Fallback: use nearest VWC level
-                diffs = torch.abs(unique_vwc_vals - vwc_values[i])
-                nearest_idx = torch.argmin(diffs)
-                delta_alpha_per_obs[i] = delta_alpha_levels[nearest_idx]
+        # Sample individual delta_alpha for each measurement
+        # Use VWC as a feature to inform the prior, but don't discretize
+        
+        # VWC-informed prior: higher VWC -> higher delta_alpha expectation
+        vwc_normalized = vwc_values / vwc_values.max()  # Normalize to [0,1]
+        delta_alpha_scale = 0.05 + 0.15 * vwc_normalized  # Scale from 0.05 to 0.20
+        
+        delta_alpha_per_obs = pyro.sample('delta_alpha_direct', 
+                                         dist.HalfNormal(delta_alpha_scale))
         
         # Total attenuation
         total_alpha = alpha_dry + delta_alpha_per_obs
@@ -280,6 +264,9 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
             ptx_meas, gtx_db[tx_idx], (cl_db[tx_idx] + crx_db[rx_idx])/2, 
             rcs_tag[tag_idx], D, lam, beta, lpol, total_alpha, depth
         ) + offset_rx[rx_idx]
+        
+        # Store VWC observations in deterministic node for later use
+        pyro.deterministic("vwc_obs", vwc_obs)
         
         # Observation model
         if sigma_emp is not None:
@@ -792,7 +779,7 @@ def export_delta_alpha_outputs(path_csv, ppc, mapping):
     df_list = []
     
     vwc_obs = ppc['meta']['vwc_obs']
-    delta_alpha_samples = ppc['delta_alpha_direct']  # [n_posterior, n_data]
+    delta_alpha_samples = ppc['delta_alpha_direct']  # [n_posterior, n_measurements]
     
     # Convert to numpy
     vwc_vals = vwc_obs.detach().cpu().numpy()
@@ -800,40 +787,46 @@ def export_delta_alpha_outputs(path_csv, ppc, mapping):
     
     print(f"[DEBUG] VWC values shape: {vwc_vals.shape}")
     print(f"[DEBUG] Delta samples shape: {delta_samples.shape}")
+    print(f"[DEBUG] VWC range: {vwc_vals.min():.2f} - {vwc_vals.max():.2f}")
+    print(f"[DEBUG] Unique VWC values: {sorted(np.unique(vwc_vals))}")
     
-    # Group by VWC
-    unique_vwc = np.unique(np.round(vwc_vals, 2))
+    # Ensure shapes match
+    if len(vwc_vals) != delta_samples.shape[1]:
+        min_len = min(len(vwc_vals), delta_samples.shape[1])
+        print(f"[WARNING] Shape mismatch. Truncating to {min_len}")
+        vwc_vals = vwc_vals[:min_len]
+        delta_samples = delta_samples[:, :min_len]
+    
+    # Group by VWC levels (use 0.1% tolerance for floating point)
+    unique_vwc = np.unique(np.round(vwc_vals, 1))
     
     for vwc_level in unique_vwc:
-        # Find indices for this VWC level
-        vwc_indices = np.where(np.round(vwc_vals, 2) == vwc_level)[0]
+        # Find indices for this VWC level with tolerance
+        vwc_indices = np.where(np.abs(vwc_vals - vwc_level) < 0.05)[0]
         
-        # FIXED: Check bounds before indexing
-        valid_indices = vwc_indices[vwc_indices < delta_samples.shape[1]]
-        
-        if len(valid_indices) == 0:
-            print(f"[WARNING] No valid indices for VWC level {vwc_level}")
+        if len(vwc_indices) == 0:
+            print(f"[WARNING] No measurements found for VWC level {vwc_level}")
             continue
             
         # Extract samples for this VWC level
-        vwc_delta_samples = delta_samples[:, valid_indices]  # [n_posterior, n_vwc_measurements]
+        vwc_delta_samples = delta_samples[:, vwc_indices]  # [n_posterior, n_vwc_measurements]
         
-        # Calculate statistics
-        mean_delta = np.mean(vwc_delta_samples, axis=0)
-        std_delta = np.std(vwc_delta_samples, axis=0)
+        # Calculate statistics across measurements at this VWC level
+        mean_per_measurement = np.mean(vwc_delta_samples, axis=0)
+        std_per_measurement = np.std(vwc_delta_samples, axis=0)
         
-        # Average over measurements at same VWC level
-        overall_mean = np.mean(mean_delta)
-        overall_std = np.mean(std_delta)  # Conservative estimate
+        # Average across measurements at the same VWC level
+        overall_mean = np.mean(mean_per_measurement)
+        overall_std = np.sqrt(np.mean(std_per_measurement**2))  # RMS of uncertainties
         
         df_list.append({
-            'vwc': vwc_level,
+            'vwc': float(vwc_level),  # FIXED: Use 'vwc' not 'vwc_obs'
             'alpha_wet': overall_mean,
             'alpha_wet_std': overall_std,
-            'n_measurements': len(valid_indices)
+            'n_measurements': len(vwc_indices)
         })
         
-        print(f"[INFO] VWC {vwc_level:.2f}: alpha_wet = {overall_mean:.6f} ± {overall_std:.6f} (n={len(valid_indices)})")
+        print(f"[INFO] VWC {vwc_level:.1f}%: alpha_wet = {overall_mean:.6f} ± {overall_std:.6f} (n={len(vwc_indices)})")
     
     if df_list:
         df_out = pd.DataFrame(df_list)

@@ -740,6 +740,7 @@ def posterior_predictive_stage2_direct(df, guide, mapping, *, ns=500):
         'delta_alpha_mean': delta_alpha_mean,
         'delta_alpha_lo': delta_alpha_lo,
         'delta_alpha_hi': delta_alpha_hi,
+        'delta_alpha_stack': delta_alpha_samples, 
         'tensors': [y],             # ✅ ADD THIS for compatibility
         'y_stack': y_samples,       # ✅ ADD THIS for comprehensive metrics
         'meta': {
@@ -916,9 +917,19 @@ def plot_posterior_predictive_vs_distance(ppc, out_path, color_by=None, max_poin
     _savefig(out_path)
 
 def plot_residuals_vs_distance(ppc, out_path):
-    y=ppc['tensors'][0].detach().cpu().numpy(); D=ppc['tensors'][3].detach().cpu().numpy(); yp=ppc['y_mean'].detach().cpu().numpy(); r=y-yp
-    plt.figure(figsize=(9,4.8)); plt.scatter(D,r,s=10,alpha=0.35); plt.axhline(0.0, linestyle='--', linewidth=1.2)
-    plt.xlabel('Distance D [m]'); plt.ylabel('Residual [dB] = RSSI_obs - RSSI_pred_mean'); plt.title(r'Residuals vs distance (Direct $\mu_{wet}$)'); plt.grid(True,alpha=0.25); _savefig(out_path)
+    y = ppc['meta']['y_true'].detach().cpu().numpy()
+    D = ppc['meta']['distance'].detach().cpu().numpy() 
+    yp = ppc['y_mean'].detach().cpu().numpy()
+    r = y - yp
+    
+    plt.figure(figsize=(9,4.8))
+    plt.scatter(D,r,s=10,alpha=0.35)
+    plt.axhline(0.0, linestyle='--', linewidth=1.2)
+    plt.xlabel('Distance D [m]')
+    plt.ylabel('Residual [dB] = RSSI_obs - RSSI_pred_mean')
+    plt.title(r'Residuals vs distance (Direct $\mu_{wet}$)')
+    plt.grid(True,alpha=0.25)
+    _savefig(out_path)
 
 def plot_method_comparison_metrics(svi_metrics, mcmc_metrics, out_path):
     """Plot comparison of key metrics between SVI and MCMC."""
@@ -993,8 +1004,8 @@ def plot_delta_alpha_distribution_comparison(svi_ppc, mcmc_predictions, out_path
     ax1.grid(True, alpha=0.3)
     
     # Mean estimates vs VWC (if available)
-    if 'tensors' in svi_ppc:
-        vwc = svi_ppc['tensors'][5].detach().cpu().numpy()
+    if 'meta' in svi_ppc:
+        vwc = svi_ppc['meta']['vwc_obs'].detach().cpu().numpy()
         
         svi_mean = np.mean(svi_delta_alpha, axis=0)
         mcmc_mean = np.mean(mcmc_delta_alpha, axis=0)
@@ -1266,7 +1277,7 @@ def main():
     
     # Compute comprehensive SVI metrics
     svi_comprehensive_metrics = compute_comprehensive_metrics(
-        svi_ppc['tensors'][0], svi_ppc['y_stack'], svi_ppc['y_mean']
+        svi_ppc['meta']['y_true'], svi_ppc['y_stack'], svi_ppc['y_mean']
     )
     
     # ------------------------------ MCMC TRAINING ------------------------------ #
@@ -1296,7 +1307,7 @@ def main():
         
         # Compute comprehensive MCMC metrics
         mcmc_comprehensive_metrics = compute_comprehensive_metrics(
-            svi_ppc['tensors'][0], mcmc_y_samples, mcmc_y_mean
+            svi_ppc['meta']['y_true'], mcmc_y_samples, mcmc_y_mean
         )
         
         # Compare methods
@@ -1401,9 +1412,9 @@ def main():
             # 9) Prediction comparison
             svi_pred_dict = {'mean': svi_ppc["y_mean"].detach().cpu().numpy()}
             mcmc_pred_dict = {'mean': mcmc_y_mean.detach().cpu().numpy()}
-            plot_prediction_comparison(svi_ppc['tensors'][0].detach().cpu().numpy(), 
-                                     svi_pred_dict, mcmc_pred_dict, 
-                                     figs_dir / "prediction_comparison_svi_vs_mcmc.png")
+            plot_prediction_comparison(svi_ppc['meta']['y_true'], 
+                         svi_pred_dict, mcmc_pred_dict, 
+                         figs_dir / "prediction_comparison_svi_vs_mcmc.png")
             
             # 10) Delta-alpha distribution comparison
             plot_delta_alpha_distribution_comparison(svi_ppc, mcmc_predictions, 

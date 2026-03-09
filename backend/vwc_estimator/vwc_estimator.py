@@ -882,7 +882,7 @@ def main():
     
     # Save results
     save_vwc_estimator(
-        out_dir / "vwc_estimator.pt",
+        out_dir / "posterior_vwc_model.pt",
         guide=guide, mapping=mapping, model_closure=model_closure
     )
     

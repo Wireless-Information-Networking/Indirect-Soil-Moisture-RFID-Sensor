@@ -886,17 +886,34 @@ def plot_delta_alpha_vs_vwc_direct(ppc, out_path, max_points_scatter=4000):
     _savefig(out_path)
 
 def plot_posterior_predictive_vs_distance(ppc, out_path, color_by=None, max_points_scatter=4000):
-    df_use=ppc['df_use']; y_true=ppc['tensors'][0].detach().cpu().numpy(); D=ppc['tensors'][3].detach().cpu().numpy()
-    y_mean=ppc['y_mean'].detach().cpu().numpy(); y_lo=ppc['y_lo'].detach().cpu().numpy(); y_hi=ppc['y_hi'].detach().cpu().numpy()
-    mu_mean=ppc['mu_mean'].detach().cpu().numpy(); mu_lo=ppc['mu_lo'].detach().cpu().numpy(); mu_hi=ppc['mu_hi'].detach().cpu().numpy()
-    idx=np.argsort(D); Ds=D[idx]
-    n=len(D); ii=np.linspace(0,n-1,min(n,max_points_scatter)).astype(int)
-    plt.figure(figsize=(9.5,5.6))
-    if color_by and color_by in df_use.columns: plt.scatter(D[ii], y_true[ii], c=df_use[color_by].values[ii], s=10, alpha=0.35, label=f'Observed RSSI (colored by {color_by})')
-    else: plt.scatter(D[ii], y_true[ii], s=10, alpha=0.35, label='Observed RSSI')
-    plt.fill_between(Ds, y_lo[idx], y_hi[idx], alpha=0.18, label=r'Posterior predictive 95\% CI (RSSI)'); plt.plot(Ds,y_mean[idx],linewidth=2.0,label='Posterior predictive mean (RSSI)')
-    plt.fill_between(Ds, mu_lo[idx], mu_hi[idx], alpha=0.12, label=r'Posterior 95\% CI ($\mu_{wet}$)'); plt.plot(Ds,mu_mean[idx],linewidth=1.6,linestyle='--',label=r'Posterior mean ($\mu_{wet}$)')
-    plt.xlabel('Distance D [m]'); plt.ylabel('RSSI [dBm]'); plt.title(r'Stage-2 Direct $\Delta \alpha$: RSSI vs Distance'); plt.grid(True,alpha=0.25); plt.legend(fontsize=9); _savefig(out_path)
+    # FIX: Use meta data instead of df_use and tensors
+    y_true = ppc['meta']['y_true'].detach().cpu().numpy()
+    D = ppc['meta']['distance'].detach().cpu().numpy()
+    y_mean = ppc['y_mean'].detach().cpu().numpy()
+    y_lo = ppc['y_lo'].detach().cpu().numpy()
+    y_hi = ppc['y_hi'].detach().cpu().numpy()
+    
+    # Remove mu_mean references since they might not exist
+    # mu_mean = ppc['mu_mean'].detach().cpu().numpy()
+    # mu_lo = ppc['mu_lo'].detach().cpu().numpy()
+    # mu_hi = ppc['mu_hi'].detach().cpu().numpy()
+    
+    idx = np.argsort(D)
+    Ds = D[idx]
+    n = len(D)
+    ii = np.linspace(0, n-1, min(n, max_points_scatter)).astype(int)
+    
+    plt.figure(figsize=(9.5, 5.6))
+    plt.scatter(D[ii], y_true[ii], s=10, alpha=0.35, label='Observed RSSI')
+    plt.plot(Ds, y_mean[idx], linewidth=2.0, label='Predicted RSSI (mean)')
+    plt.fill_between(Ds, y_lo[idx], y_hi[idx], alpha=0.18, label=r'95\% credible interval')
+    
+    plt.xlabel('Distance [m]')
+    plt.ylabel('RSSI [dBm]')
+    plt.title('Posterior Predictive: RSSI vs Distance')
+    plt.grid(True, alpha=0.25)
+    plt.legend()
+    _savefig(out_path)
 
 def plot_residuals_vs_distance(ppc, out_path):
     y=ppc['tensors'][0].detach().cpu().numpy(); D=ppc['tensors'][3].detach().cpu().numpy(); yp=ppc['y_mean'].detach().cpu().numpy(); r=y-yp

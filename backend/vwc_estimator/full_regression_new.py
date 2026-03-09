@@ -721,9 +721,27 @@ def posterior_predictive_stage2_direct(df, guide, mapping, *, ns=500):
     delta_alpha_samples = torch.stack(delta_alpha_samples, dim=0) if delta_alpha_samples else torch.zeros(ns, len(y))
     y_samples = torch.stack(y_samples, dim=0) if y_samples else torch.zeros(ns, len(y))
     
+    # Calculate summary statistics
+    y_mean = torch.mean(y_samples, dim=0)
+    y_lo = torch.quantile(y_samples, 0.025, dim=0)
+    y_hi = torch.quantile(y_samples, 0.975, dim=0)
+    
+    # Calculate delta_alpha statistics
+    delta_alpha_mean = torch.mean(delta_alpha_samples, dim=0)
+    delta_alpha_lo = torch.quantile(delta_alpha_samples, 0.025, dim=0)
+    delta_alpha_hi = torch.quantile(delta_alpha_samples, 0.975, dim=0)
+    
     return {
         'y_samples': y_samples,
-        'delta_alpha_direct': delta_alpha_samples,  # Use consistent naming
+        'y_mean': y_mean,           # ✅ ADD THIS
+        'y_lo': y_lo,               # ✅ ADD THIS  
+        'y_hi': y_hi,               # ✅ ADD THIS
+        'delta_alpha_direct': delta_alpha_samples,
+        'delta_alpha_mean': delta_alpha_mean,
+        'delta_alpha_lo': delta_alpha_lo,
+        'delta_alpha_hi': delta_alpha_hi,
+        'tensors': [y],             # ✅ ADD THIS for compatibility
+        'y_stack': y_samples,       # ✅ ADD THIS for comprehensive metrics
         'meta': {
             'y_true': y,
             'vwc_obs': vwc_obs,

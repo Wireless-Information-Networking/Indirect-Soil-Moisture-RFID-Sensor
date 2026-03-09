@@ -674,7 +674,7 @@ def posterior_predictive_stage2_direct(df, guide, mapping, *, ns=500):
         sigma_rx = tr.nodes['sigma_rx']['value']
         
         # Get direct delta_alpha estimates
-        da = tr.nodes['delta_alpha']['value']  # Change this line!
+        da = tr.nodes['delta_alpha_direct']['value']  # Change this line!
         
         G_TX = tr.nodes['G_TX']['value']
         C_TX = tr.nodes['C_TX']['value'] 

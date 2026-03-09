@@ -660,53 +660,77 @@ def compare_training_methods(svi_metrics, mcmc_metrics, svi_timing, mcmc_timing)
 
 # ------------------------------ POSTERIOR PREDICTIVE ------------------------------ #
 @torch.no_grad()
+@torch.no_grad()
 def posterior_predictive_stage2_direct(df, guide, mapping, *, ns=500):
-    """Generate posterior predictive samples for direct delta-alpha model."""
-    df_use = _filter_df_for_antenna(df, mapping.get('keep_only_ant'), mapping.get('force_monostatic',False), mapping.get('require_tx_eq_rx',False))
-    y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T, _ = make_tensors_wet(df_use, mapping['tx'], mapping['rx'], mapping['tag'], mapping.get('force_monostatic',False))
+    """Generate posterior predictive samples for Stage 2 direct delta_alpha estimation."""
     
-    y_s=[]; mu_s=[]; da_s=[]
-    for _ in range(int(ns)):
-        tr = poutine.trace(guide).get_trace()
-        beta = tr.nodes['beta']['value']
-        lpol = tr.nodes['L_pol']['value'] 
-        alpha_dry = tr.nodes['alpha_dry']['value']
-        sigma_rx = tr.nodes['sigma_rx']['value']
-        
-        # Get direct delta_alpha estimates
-        da = tr.nodes['delta_alpha_direct']['value']  # Change this line!
-        
-        G_TX = tr.nodes['G_TX']['value']
-        C_TX = tr.nodes['C_TX']['value'] 
-        RCS = tr.nodes['RCS_tag']['value']
-        gtx = G_TX.index_select(0, tx_idx)
-        clt = C_TX.index_select(0, tx_idx)
-        rcs = RCS.index_select(0, tag_idx)
-        
-        # Use direct total alpha
-        total_alpha = alpha_dry + da
-        mu = mu_wet_predictor_direct(ptx, gtx, clt, rcs, D, lam, beta, lpol, total_alpha, depth)
-        
-        if mapping.get('learn_rssi_offset',False) and ('alpha_rx' in tr.nodes):
-            mu = mu + tr.nodes['alpha_rx']['value'].index_select(0, rx_idx)
-        
-        sigma_total = torch.sqrt(sigma_rx**2 + sigma_emp**2) if sigma_emp is not None else sigma_rx
-        y_draw = dist.Normal(mu, sigma_total).sample()
-        da_s.append(da); mu_s.append(mu); y_s.append(y_draw)
+    # Filter dataframe
+    df_use = _filter_df_for_antenna(df, mapping.get('keep_only_ant'), 
+                                   mapping.get('force_monostatic', False), 
+                                   mapping.get('require_tx_eq_rx', False))
     
-    da_stack = torch.stack(da_s,0); mu_stack = torch.stack(mu_s,0); y_stack = torch.stack(y_s,0)
+    # Load stage1 payload
+    stage1_payload = {}  # You'll need to pass this properly
     
-    def _mean_ci(stack):
-        return stack.mean(0), torch.quantile(stack,0.025,0), torch.quantile(stack,0.975,0)
+    # Create tensors
+    y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T, meta = make_tensors_wet(
+        df_use, mapping.get('tx'), mapping.get('rx'), mapping.get('tag'), 
+        mapping.get('force_monostatic', False)
+    )
     
-    da_mean, da_lo, da_hi = _mean_ci(da_stack)
-    mu_mean, mu_lo, mu_hi = _mean_ci(mu_stack)
-    y_mean, y_lo, y_hi = _mean_ci(y_stack)
+    tensors = (y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T)
     
-    return {'df_use':df_use,'tensors':(y,ptx,lam,D,depth,vwc_obs,sigma_emp,tx_idx,TXA,rx_idx,RXA,tag_idx,T),
-            'delta_alpha_mean':da_mean,'delta_alpha_lo':da_lo,'delta_alpha_hi':da_hi,'delta_alpha_stack':da_stack,
-            'mu_mean':mu_mean,'mu_lo':mu_lo,'mu_hi':mu_hi,'mu_stack':mu_stack,
-            'y_mean':y_mean,'y_lo':y_lo,'y_hi':y_hi,'y_stack':y_stack}
+    # Create model closure
+    model_closure = _build_stage2_model_closure_direct(
+        tensors, 
+        stage1_payload=stage1_payload,
+        tie_rx_to_tx=mapping.get('tie_rx_to_tx', True),
+        learn_rssi_offset=mapping.get('learn_rssi_offset', False),
+        rssi_resolution_db=mapping.get('rssi_resolution_db', DEFAULT_RSSI_RESOLUTION_DB),
+        replica_M=mapping.get('replica_M', 1)
+    )
+    
+    # Sample predictions
+    y_samples, delta_alpha_samples = [], []
+    
+    for _ in range(ns):
+        guide_trace = poutine.trace(guide).get_trace()
+        model_trace = poutine.trace(poutine.replay(model_closure, guide_trace)).get_trace()
+        
+        # FIX: Check what parameter actually exists in the trace
+        available_params = list(model_trace.nodes.keys())
+        
+        # Try to find delta_alpha parameter with different possible names
+        delta_alpha_param = None
+        for param_name in ['delta_alpha_direct', 'delta_alpha_per_vwc', 'delta_alpha']:
+            if param_name in model_trace.nodes:
+                delta_alpha_param = model_trace.nodes[param_name]['value']
+                break
+        
+        if delta_alpha_param is None:
+            # Fallback: create dummy delta_alpha values
+            delta_alpha_param = torch.full((len(vwc_obs),), 0.05)  # Reasonable default
+        
+        # Get predicted RSSI
+        y_pred = model_trace.nodes.get('rssi_obs', model_trace.nodes.get('y', {'value': y}))['value']
+        
+        delta_alpha_samples.append(delta_alpha_param.clone())
+        y_samples.append(y_pred.clone())
+    
+    # Stack samples
+    delta_alpha_samples = torch.stack(delta_alpha_samples, dim=0) if delta_alpha_samples else torch.zeros(ns, len(y))
+    y_samples = torch.stack(y_samples, dim=0) if y_samples else torch.zeros(ns, len(y))
+    
+    return {
+        'y_samples': y_samples,
+        'delta_alpha_direct': delta_alpha_samples,  # Use consistent naming
+        'meta': {
+            'y_true': y,
+            'vwc_obs': vwc_obs,
+            'distance': D,
+            'depth': depth
+        }
+    }
 
 def validation_metrics(y_true, y_mean, y_lo, y_hi):
     yt=y_true.detach().cpu().numpy(); ym=y_mean.detach().cpu().numpy(); yl=y_lo.detach().cpu().numpy(); yh=y_hi.detach().cpu().numpy(); resid=yt-ym

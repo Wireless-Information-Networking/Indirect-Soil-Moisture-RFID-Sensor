@@ -39,6 +39,7 @@ import sys
 project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 from style import style
+import torch.distributions as tdist
 
 # =================================================================================================================================== #
 # CONFIGURATION
@@ -153,7 +154,7 @@ def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEF
     N = len(vwc_obs)
     
     # MUCH STRONGER priors based on literature (prevent overfitting)
-    k = pyro.sample("k", dist.TruncatedNormal(
+    k = pyro.sample("k", tdist.TruncatedNormal(
         loc=torch.tensor(0.08),      # Literature mean for agricultural soils
         scale=torch.tensor(0.02),    # Very tight prior
         low=torch.tensor(0.02),      # Physical minimum
@@ -161,7 +162,7 @@ def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEF
     ))
     
     # Constrain exponent to reasonable range
-    p = pyro.sample("p", dist.TruncatedNormal(
+    p = pyro.sample("p", tdist.TruncatedNormal(
         loc=torch.tensor(1.5),       # Literature mean 
         scale=torch.tensor(0.2),     # Very tight prior
         low=torch.tensor(1.0),       # Must be >= 1

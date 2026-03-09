@@ -861,26 +861,87 @@ def plot_training_curve(losses, out_path, phase_ranges=None, smoothing_window=10
             plt.text(ph['start_step'], ymin, ph['name'], rotation=90, fontsize=8, va='bottom', ha='left')
     plt.xlabel('SVI step'); plt.ylabel('ELBO loss'); plt.title(r'Stage-2 Direct $\Delta \alpha$ Training Curve'); plt.grid(True,alpha=0.25); plt.legend(); _savefig(out_path)
 
+
 def plot_delta_alpha_vs_vwc_direct(ppc, out_path, max_points_scatter=4000):
     """Plot direct delta-alpha estimates vs VWC."""
-    v = ppc['meta']['vwc_obs'].detach().cpu().numpy()
-    m=ppc['delta_alpha_mean'].detach().cpu().numpy()
-    l=ppc['delta_alpha_lo'].detach().cpu().numpy()
-    h=ppc['delta_alpha_hi'].detach().cpu().numpy()
-    
-    idx=np.argsort(v); vs=v[idx]; ms=m[idx]; ls=l[idx]; hs=h[idx]
-    n=len(v); ii=np.linspace(0,n-1,min(n,max_points_scatter)).astype(int)
-    
-    plt.figure(figsize=(9,5.2))
-    plt.scatter(v[ii],m[ii],s=10,alpha=0.35,label=r'Direct $\Delta \alpha$ estimates')
-    plt.fill_between(vs,ls,hs,alpha=0.18,label=r'95\% credible band')
-    plt.plot(vs,ms,linewidth=2.0,label=r'Mean $\Delta \alpha (VWC)$')
-    plt.xlabel('Observed VWC (fraction)')
-    plt.ylabel(r'$\Delta \alpha$ [Np/m] (Direct Estimates)')
-    plt.title(r'Direct Moisture-Induced Attenuation: $\Delta \alpha$ vs VWC')
-    plt.grid(True,alpha=0.25)
-    plt.legend()
-    _savefig(out_path)
+    try:
+        # Extract data with safety checks
+        v = ppc['meta']['vwc_obs'].detach().cpu().numpy()
+        
+        # Check if delta_alpha statistics exist
+        required_keys = ['delta_alpha_mean', 'delta_alpha_lo', 'delta_alpha_hi']
+        missing_keys = [k for k in required_keys if k not in ppc]
+        
+        if missing_keys:
+            print(f"[WARNING] Missing keys for delta_alpha plotting: {missing_keys}")
+            # Try to compute them from samples if available
+            if 'delta_alpha_direct' in ppc:
+                samples = ppc['delta_alpha_direct'].detach().cpu().numpy()
+                m = np.mean(samples, axis=0)
+                l = np.quantile(samples, 0.025, axis=0)  
+                h = np.quantile(samples, 0.975, axis=0)
+                print("[INFO] Computed delta_alpha statistics from samples")
+            else:
+                print("[ERROR] No delta_alpha data available for plotting")
+                return
+        else:
+            m = ppc['delta_alpha_mean'].detach().cpu().numpy()
+            l = ppc['delta_alpha_lo'].detach().cpu().numpy()
+            h = ppc['delta_alpha_hi'].detach().cpu().numpy()
+        
+        print(f"[DEBUG] Data shapes - v: {v.shape}, m: {m.shape}, l: {l.shape}, h: {h.shape}")
+        
+        # FIXED: Ensure all arrays have the same length
+        min_len = min(len(v), len(m), len(l), len(h))
+        if min_len < len(v):
+            print(f"[WARNING] Truncating arrays to common length: {min_len}")
+            v = v[:min_len]
+            m = m[:min_len] 
+            l = l[:min_len]
+            h = h[:min_len]
+        
+        # Sort by VWC for clean plotting
+        idx = np.argsort(v)
+        vs = v[idx]
+        ms = m[idx] 
+        ls = l[idx]
+        hs = h[idx]
+        
+        plt.figure(figsize=(10, 6))
+        
+        # Subsample if too many points
+        if len(vs) > max_points_scatter:
+            step = len(vs) // max_points_scatter
+            plot_idx = slice(None, None, step)
+            vs_plot = vs[plot_idx]
+            ms_plot = ms[plot_idx]
+            ls_plot = ls[plot_idx] 
+            hs_plot = hs[plot_idx]
+        else:
+            vs_plot, ms_plot, ls_plot, hs_plot = vs, ms, ls, hs
+        
+        # Plot confidence band
+        plt.fill_between(vs_plot, ls_plot, hs_plot, alpha=0.3, color='blue', label=r'95\% CI')
+        
+        # Plot mean line
+        plt.plot(vs_plot, ms_plot, linewidth=2.0, color='blue', label=r'Mean $\Delta \alpha (VWC)$')
+        
+        # Scatter plot of individual estimates
+        plt.scatter(vs, ms, s=20, alpha=0.6, color='red', label='Estimates', zorder=3)
+        
+        plt.xlabel('VWC [fraction]' if v.max() <= 1.0 else r'VWC [\%]')
+        plt.ylabel(r'$\Delta \alpha (VWC)$ [Np/m]')
+        plt.title('Moisture-Induced Attenuation vs VWC')
+        plt.legend()
+        plt.grid(True, alpha=0.3)
+        
+        _savefig(out_path)
+        print(f"[INFO] Saved delta_alpha vs VWC plot to {out_path}")
+        
+    except Exception as e:
+        print(f"[ERROR] Failed to plot delta_alpha vs VWC: {e}")
+        print("[INFO] Skipping this plot and continuing...")
+
 
 def plot_posterior_predictive_vs_distance(ppc, out_path, color_by=None, max_points_scatter=4000):
     # FIX: Use meta data instead of df_use and tensors

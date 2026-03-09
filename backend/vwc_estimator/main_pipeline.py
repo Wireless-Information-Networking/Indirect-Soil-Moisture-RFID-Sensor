@@ -1074,9 +1074,10 @@ def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.Da
         
         # GROUP BY VWC LEVEL - This is the key fix!
         alpha_wet_df = estimates_df.groupby('vwc_obs').agg({
-            'delta_alpha_mean_np_per_m': 'mean',  # Mean alpha_wet for this VWC level
-            'delta_alpha_ci95_hi_np_per_m': lambda x: (x - estimates_df.loc[x.index, 'delta_alpha_ci95_lo_np_per_m']).mean() / 3.92,
-            'distance_m': 'mean',
+        'delta_alpha_mean_np_per_m': 'first',
+        'delta_alpha_std_np_per_m': 'first', 
+        'distance_mean_m': 'first',  # ✅ CORRECT COLUMN NAME
+        'depth_mean_m': 'first'      # ✅ CORRECT COLUMN NAME
         }).reset_index()
         
         alpha_wet_df = alpha_wet_df.rename(columns={

@@ -1327,7 +1327,7 @@ def main():
         },
         'data_summary': {
             'n_rows_total': int(df.shape[0]),
-            'n_rows_used_after_filter': int(svi_ppc['df_use'].shape[0]),
+            'n_rows_used_after_filter': int(len(svi_ppc['meta']['vwc_obs'])),
             'columns': list(df.columns),
             'vwc_label_column': mapping.get('vwc_col', None)
         },

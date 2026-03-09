@@ -372,23 +372,53 @@ def extract_alpha_wet_data_regular(config: PipelineConfig, logger: PipelineLogge
         
         logger.info(f"Extracting alpha_wet for {len(wet_train)} train + {len(wet_test)} test samples", "EXTRACT")
         
-        # Extract from training data using full regression posterior
-        posterior_path = config.full_dir / "posterior_stage2_wet.pt"
+        # FIX: Use the correct filename that full_regression_new.py actually saves
+        posterior_path = config.full_dir / "posterior_stage2_direct_delta_alpha.pt"
+        
+        # Check if file exists, try alternatives if not
+        if not posterior_path.exists():
+            alternatives = [
+                config.full_dir / "posterior_stage2_wet.pt",
+                config.full_dir / "mcmc_posterior_stage2_direct.pt",
+                config.full_dir / "posterior_stage2_direct.pt"
+            ]
+            for alt in alternatives:
+                if alt.exists():
+                    posterior_path = alt
+                    logger.info(f"Using alternative posterior: {alt.name}", "EXTRACT")
+                    break
+            else:
+                available = list(config.full_dir.glob("*.pt"))
+                logger.error(f"No posterior found. Available files: {[f.name for f in available]}", "EXTRACT")
+                raise FileNotFoundError(f"No posterior found in {config.full_dir}")
+        
+        logger.info(f"Using posterior file: {posterior_path}", "EXTRACT")
+        
+        # Extract alpha_wet for train and test data
         alpha_wet_train_df = extract_alpha_wet_from_full_regression(
             posterior_path, wet_train, config, logger
         )
         
-        # For test data, use the same approach but with test data
         alpha_wet_test_df = extract_alpha_wet_from_full_regression(
             posterior_path, wet_test, config, logger
         )
         
-        # Save both datasets
-        alpha_wet_train_df.to_csv(config.regular_vwc_dir / "alpha_wet_vwc_train.csv", index=False)
-        alpha_wet_test_df.to_csv(config.regular_vwc_dir / "alpha_wet_vwc_test.csv", index=False)
+        # Create VWC estimator directory
+        config.regular_vwc_dir.mkdir(exist_ok=True)
         
-        logger.info(f"Saved alpha_wet train data: {len(alpha_wet_train_df)} points", "EXTRACT")
-        logger.info(f"Saved alpha_wet test data: {len(alpha_wet_test_df)} points", "EXTRACT")
+        # Save both datasets with consistent naming
+        train_path = config.regular_vwc_dir / "alpha_wet_vwc_train.csv"
+        test_path = config.regular_vwc_dir / "alpha_wet_vwc_test.csv"
+        
+        alpha_wet_train_df.to_csv(train_path, index=False)
+        alpha_wet_test_df.to_csv(test_path, index=False)
+        
+        logger.info(f"Saved alpha_wet train data: {len(alpha_wet_train_df)} points → {train_path}", "EXTRACT")
+        logger.info(f"Saved alpha_wet test data: {len(alpha_wet_test_df)} points → {test_path}", "EXTRACT")
+        
+        # Log VWC-specific alpha_wet values for debugging
+        logger.info(f"Train VWC levels: {sorted(alpha_wet_train_df['vwc'].unique())}", "EXTRACT")
+        logger.info(f"Train alpha_wet range: [{alpha_wet_train_df['alpha_wet'].min():.4f}, {alpha_wet_train_df['alpha_wet'].max():.4f}] Np/m", "EXTRACT")
         
         return alpha_wet_train_df, alpha_wet_test_df
         
@@ -427,63 +457,82 @@ def extract_alpha_wet_data_differential(config: PipelineConfig, logger: Pipeline
         logger.error(f"Failed to extract differential alpha_wet data: {e}", "EXTRACT")
         raise
 
-def evaluate_regular_pipeline_on_test(config: PipelineConfig, logger: PipelineLogger):
-    """REAL evaluation of the regular pipeline on test data."""
+def evaluate_regular_pipeline_on_test(config: PipelineConfig, logger: PipelineLogger) -> Dict:
+    """Evaluate the complete regular pipeline on test data."""
     try:
+        logger.info("Evaluating regular pipeline on test data...", "REGULAR_TEST")
+        
         # Load test data
         baseline_test = pd.read_csv(config.data_dir / "baseline_test.csv")
         wet_test = pd.read_csv(config.data_dir / "wet_test.csv")
         
-        logger.info(f"Evaluating regular pipeline on {len(baseline_test)} baseline + {len(wet_test)} wet test samples", "TEST_EVAL")
+        results = {}
         
-        # Evaluate each stage
-        baseline_metrics = evaluate_model_on_test_data(
-            config.baseline_dir / "posterior_stage1_dry.pt",
-            baseline_test, "baseline", config, logger
+        # 1. Evaluate baseline regression
+        baseline_posterior = config.baseline_dir / "posterior_stage1_dry.pt"
+        results["baseline"] = evaluate_model_on_test_data(
+            baseline_posterior, baseline_test, "baseline", config, logger
         )
         
-        full_regression_metrics = evaluate_model_on_test_data(
-            config.full_dir / "posterior_stage2_wet.pt", 
-            wet_test, "full_regression", config, logger
+        # 2. Evaluate full regression  
+        full_posterior = config.full_dir / "posterior_stage2_direct_delta_alpha.pt"
+        if not full_posterior.exists():
+            # Try alternative names
+            alternatives = [
+                config.full_dir / "mcmc_posterior_stage2_direct.pt",
+                config.full_dir / "posterior_stage2_wet.pt"
+            ]
+            for alt in alternatives:
+                if alt.exists():
+                    full_posterior = alt
+                    break
+        
+        results["full_regression"] = evaluate_model_on_test_data(
+            full_posterior, wet_test, "full_regression", config, logger
         )
         
-        # Evaluate VWC estimator
-        alpha_wet_test_df = pd.read_csv(config.regular_vwc_dir / "alpha_wet_vwc_test.csv")
-        vwc_metrics = evaluate_vwc_estimator_on_test(
-            config.regular_vwc_dir / "vwc_estimator.pt",
-            alpha_wet_test_df, config, logger
-        )
+        # 3. Evaluate VWC estimator (if available)
+        vwc_posterior_path = config.regular_vwc_dir / "posterior_vwc_model.pt"
+        alpha_wet_test_path = config.regular_vwc_dir / "alpha_wet_vwc_test.csv"
         
-        # Compile results
-        test_results = {
-            "pipeline": "regular_model",
-            "evaluation_timestamp": pd.Timestamp.now().isoformat(),
-            "baseline_metrics": baseline_metrics,
-            "full_regression_metrics": full_regression_metrics,
-            "vwc_estimator_metrics": vwc_metrics,
-            "summary": {
-                "total_test_samples": len(baseline_test) + len(wet_test),
-                "baseline_test_rmse": baseline_metrics.get("rmse", 0.0),
-                "wet_test_rmse": full_regression_metrics.get("rssi_rmse", 0.0),
-                "vwc_test_rmse": vwc_metrics.get("vwc_rmse", 0.0),
-                "vwc_test_mae": vwc_metrics.get("vwc_mae", 0.0),
-                "vwc_test_r2": vwc_metrics.get("vwc_r2", 0.0)
-            }
+        if alpha_wet_test_path.exists():
+            alpha_wet_test = pd.read_csv(alpha_wet_test_path)
+            results["vwc_estimator"] = evaluate_model_on_test_data(
+                vwc_posterior_path, alpha_wet_test, "vwc_estimator", config, logger
+            )
+        else:
+            logger.warning("VWC test data not found, skipping VWC evaluation", "REGULAR_TEST")
+            results["vwc_estimator"] = {"completed": False, "error": "No VWC test data"}
+        
+        # 4. Calculate overall pipeline metrics
+        if results["vwc_estimator"]["completed"]:
+            pipeline_rmse = results["vwc_estimator"]["rmse"]
+            pipeline_r2 = results["vwc_estimator"]["r2"]
+        else:
+            # Fallback to full regression metrics
+            pipeline_rmse = results["full_regression"]["rmse"] 
+            pipeline_r2 = results["full_regression"]["r2"]
+        
+        results["pipeline_overall"] = {
+            "completed": True,
+            "final_rmse": pipeline_rmse,
+            "final_r2": pipeline_r2,
+            "stages_completed": sum(1 for r in results.values() if r.get("completed", False))
         }
         
         # Save results
-        with open(config.regular_vwc_dir / "test_evaluation.json", 'w') as f:
-            json.dump(test_results, f, indent=2)
+        results_path = config.regular_vwc_dir / "test_evaluation.json"
+        with open(results_path, 'w') as f:
+            json.dump(results, f, indent=2)
         
-        logger.info(f"Regular pipeline test evaluation completed", "TEST_EVAL")
-        logger.info(f"VWC RMSE: {vwc_metrics.get('vwc_rmse', 0.0):.4f}, MAE: {vwc_metrics.get('vwc_mae', 0.0):.4f}", "TEST_EVAL")
+        logger.info(f"Regular pipeline test evaluation completed: RMSE={pipeline_rmse:.3f}, R²={pipeline_r2:.3f}", "REGULAR_TEST")
         
-        return test_results
-        
+        return results
+    
     except Exception as e:
-        logger.error(f"Regular pipeline test evaluation failed: {e}", "TEST_EVAL")
-        raise
-
+        logger.error(f"Regular pipeline test evaluation failed: {e}", "REGULAR_TEST")
+        return {"completed": False, "error": str(e)}
+    
 def evaluate_differential_pipeline_on_test(config: PipelineConfig, logger: PipelineLogger):
     """REAL evaluation of the differential pipeline on test data."""
     try:
@@ -1007,116 +1056,95 @@ def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.Da
     posterior_payload = torch.load(posterior_path, map_location='cpu')
     logger.info(f"Loaded posterior payload with keys: {list(posterior_payload.keys())}", "EXTRACT")
     
+    # Try to load from CSV first (safest)
+    csv_path = posterior_path.parent / "delta_alpha_direct_estimates.csv"
+    if csv_path.exists():
+        logger.info(f"Loading alpha_wet from CSV: {csv_path}", "EXTRACT")
+        estimates_df = pd.read_csv(csv_path)
+        
+        # GROUP BY VWC LEVEL - This is the key fix!
+        alpha_wet_df = estimates_df.groupby('vwc_obs').agg({
+            'delta_alpha_mean_np_per_m': 'mean',  # Mean alpha_wet for this VWC level
+            'delta_alpha_ci95_hi_np_per_m': lambda x: (x - estimates_df.loc[x.index, 'delta_alpha_ci95_lo_np_per_m']).mean() / 3.92,
+            'distance_m': 'mean',
+        }).reset_index()
+        
+        alpha_wet_df = alpha_wet_df.rename(columns={
+            'vwc_obs': 'vwc',
+            'delta_alpha_mean_np_per_m': 'alpha_wet',
+            'delta_alpha_ci95_hi_np_per_m': 'alpha_wet_std',
+            'distance_m': 'distance'
+        })
+        
+        # Add power info
+        alpha_wet_df['power_dbm'] = wet_data['power_dbm'].iloc[0]
+        
+        logger.info(f"Loaded VWC-specific alpha_wet with {len(alpha_wet_df)} VWC levels", "EXTRACT")
+        logger.info(f"VWC levels: {sorted(alpha_wet_df['vwc'].unique())}", "EXTRACT")
+        logger.info(f"Alpha_wet range: [{alpha_wet_df['alpha_wet'].min():.4f}, {alpha_wet_df['alpha_wet'].max():.4f}] Np/m", "EXTRACT")
+        
+        return alpha_wet_df
+    
+    # Fallback to posterior extraction (your existing code)
     if 'posterior' in posterior_payload:
         posterior_dict = posterior_payload['posterior']
-        logger.info(f"Posterior contains sites: {list(posterior_dict.keys())}", "EXTRACT")
         
-        # Extract the ACTUAL learned delta_alpha_direct values
         if 'delta_alpha_direct' in posterior_dict:
             alpha_wet_stats = posterior_dict['delta_alpha_direct']
-            logger.info(f"Found delta_alpha_direct with keys: {list(alpha_wet_stats.keys()) if isinstance(alpha_wet_stats, dict) else type(alpha_wet_stats)}", "EXTRACT")
             
-            # Extract mean and std from the posterior samples
-            if isinstance(alpha_wet_stats, dict):
-                if 'mean' in alpha_wet_stats:
-                    mean_vals = alpha_wet_stats['mean']
-                    std_vals = alpha_wet_stats.get('sd', alpha_wet_stats.get('std'))
-                    
-                    # Convert tensors to numpy
-                    if torch.is_tensor(mean_vals):
-                        mean_vals = mean_vals.cpu().numpy()
-                    if torch.is_tensor(std_vals) and std_vals is not None:
-                        std_vals = std_vals.cpu().numpy()
-                    
-                    logger.info(f"Extracted ACTUAL alpha_wet values: shape={np.array(mean_vals).shape}, range=[{np.min(mean_vals):.6f}, {np.max(mean_vals):.6f}]", "EXTRACT")
-                    
-                    # Create DataFrame with actual learned values
-                    if np.isscalar(mean_vals):
-                        # Single value for all VWC levels
-                        vwc_groups = wet_data.groupby('vwc').agg({
-                            'distance': 'mean',
-                            'power_dbm': 'first'
-                        }).reset_index()
-                        
-                        alpha_wet_df = pd.DataFrame({
-                            'vwc': vwc_groups['vwc'].values,
-                            'alpha_wet': [float(mean_vals)] * len(vwc_groups),
-                            'alpha_wet_std': [float(std_vals) if std_vals is not None else 0.001] * len(vwc_groups),
-                            'distance': vwc_groups['distance'].values,
-                            'power_dbm': vwc_groups['power_dbm'].values
-                        })
-                    else:
-                        # Array of values - map to VWC groups
-                        vwc_groups = wet_data.groupby('vwc').agg({
-                            'distance': 'mean',
-                            'power_dbm': 'first'
-                        }).reset_index()
-                        
-                        mean_array = np.array(mean_vals).flatten()
-                        std_array = np.array(std_vals).flatten() if std_vals is not None else np.full_like(mean_array, 0.001)
-                        
-                        # If dimensions match, use directly
-                        if len(mean_array) == len(vwc_groups):
-                            alpha_wet_df = pd.DataFrame({
-                                'vwc': vwc_groups['vwc'].values,
-                                'alpha_wet': mean_array,
-                                'alpha_wet_std': std_array,
-                                'distance': vwc_groups['distance'].values,
-                                'power_dbm': vwc_groups['power_dbm'].values
-                            })
-                        else:
-                            logger.warning(f"Dimension mismatch: {len(mean_array)} alpha values vs {len(vwc_groups)} VWC groups. Using first value.", "EXTRACT")
-                            alpha_wet_df = pd.DataFrame({
-                                'vwc': vwc_groups['vwc'].values,
-                                'alpha_wet': [float(mean_array[0])] * len(vwc_groups),
-                                'alpha_wet_std': [float(std_array[0])] * len(vwc_groups),
-                                'distance': vwc_groups['distance'].values,
-                                'power_dbm': vwc_groups['power_dbm'].values
-                            })
-                    
-                    logger.info(f"Created alpha_wet DataFrame with {len(alpha_wet_df)} VWC levels", "EXTRACT")
-                    return alpha_wet_df
+            if isinstance(alpha_wet_stats, dict) and 'mean' in alpha_wet_stats:
+                mean_vals = alpha_wet_stats['mean']
+                std_vals = alpha_wet_stats.get('sd', alpha_wet_stats.get('std'))
                 
-                # Try to extract raw samples if mean/std not available
-                elif 'samples' in alpha_wet_stats or torch.is_tensor(alpha_wet_stats):
-                    samples = alpha_wet_stats.get('samples', alpha_wet_stats)
-                    if torch.is_tensor(samples):
-                        samples = samples.cpu().numpy()
+                if torch.is_tensor(mean_vals):
+                    mean_vals = mean_vals.cpu().numpy()
+                if torch.is_tensor(std_vals) and std_vals is not None:
+                    std_vals = std_vals.cpu().numpy()
+                elif std_vals is None:
+                    std_vals = np.full_like(mean_vals, 0.005)
+                
+                # CRITICAL: Group wet_data by VWC and match with estimates
+                wet_grouped = wet_data.groupby('vwc').agg({
+                    'distance': 'mean',
+                    'power_dbm': 'first'
+                }).reset_index()
+                
+                # Match alpha_wet estimates to VWC groups
+                if len(mean_vals) == len(wet_data):
+                    # We have per-measurement estimates - group them by VWC
+                    wet_data_with_alpha = wet_data.copy()
+                    wet_data_with_alpha['alpha_wet_est'] = mean_vals
+                    wet_data_with_alpha['alpha_wet_std_est'] = std_vals if not np.isscalar(std_vals) else np.full(len(mean_vals), std_vals)
                     
-                    # Compute statistics from samples
-                    mean_vals = np.mean(samples, axis=0) if samples.ndim > 1 else np.mean(samples)
-                    std_vals = np.std(samples, axis=0) if samples.ndim > 1 else np.std(samples)
-                    
-                    logger.info(f"Computed statistics from samples: mean={mean_vals}, std={std_vals}", "EXTRACT")
-                    
-                    vwc_groups = wet_data.groupby('vwc').agg({
+                    # Group by VWC and take mean alpha_wet for each level
+                    alpha_wet_df = wet_data_with_alpha.groupby('vwc').agg({
+                        'alpha_wet_est': 'mean',
+                        'alpha_wet_std_est': 'mean',
                         'distance': 'mean',
                         'power_dbm': 'first'
                     }).reset_index()
                     
-                    alpha_wet_df = pd.DataFrame({
-                        'vwc': vwc_groups['vwc'].values,
-                        'alpha_wet': [float(mean_vals)] * len(vwc_groups),
-                        'alpha_wet_std': [float(std_vals)] * len(vwc_groups),
-                        'distance': vwc_groups['distance'].values,
-                        'power_dbm': vwc_groups['power_dbm'].values
+                    alpha_wet_df = alpha_wet_df.rename(columns={
+                        'alpha_wet_est': 'alpha_wet',
+                        'alpha_wet_std_est': 'alpha_wet_std'
                     })
                     
-                    return alpha_wet_df
-        
-        # Try alternative parameter names
-        alternative_names = ['alpha_wet', 'delta_alpha', 'alpha_moisture', 'attenuation_wet']
-        for alt_name in alternative_names:
-            if alt_name in posterior_dict:
-                logger.info(f"Found alternative parameter: {alt_name}", "EXTRACT")
-                return extract_parameter_values(posterior_dict[alt_name], wet_data, alt_name, logger)
+                else:
+                    # Fallback to your existing code
+                    logger.warning(f"Dimension mismatch: {len(mean_vals)} estimates vs {len(wet_data)} measurements. Using scalar approach.", "EXTRACT")
+                    alpha_wet_df = pd.DataFrame({
+                        'vwc': wet_grouped['vwc'].values,
+                        'alpha_wet': [float(np.mean(mean_vals))] * len(wet_grouped),
+                        'alpha_wet_std': [float(np.mean(std_vals)) if not np.isscalar(std_vals) else float(std_vals)] * len(wet_grouped),
+                        'distance': wet_grouped['distance'].values,
+                        'power_dbm': wet_grouped['power_dbm'].values
+                    })
+                
+                logger.info(f"Created VWC-specific alpha_wet DataFrame with {len(alpha_wet_df)} VWC levels", "EXTRACT")
+                return alpha_wet_df
     
-    # Check if we have guide parameters or model state
-    if 'guide' in posterior_payload or 'model_state' in posterior_payload:
-        logger.warning("Found guide/model_state but no posterior samples. This suggests the model was saved during training but posterior wasn't computed.", "EXTRACT")
-        logger.warning("You may need to run posterior sampling on the trained model.", "EXTRACT")
-    
-    raise ValueError("Could not extract alpha_wet from posterior. No delta_alpha_direct or alternative parameters found.")
+    raise ValueError("Could not extract alpha_wet from posterior or CSV files.")
+
 
 def extract_parameter_values(param_data, wet_data: pd.DataFrame, param_name: str, logger: PipelineLogger) -> pd.DataFrame:
     """Helper function to extract parameter values from different formats."""

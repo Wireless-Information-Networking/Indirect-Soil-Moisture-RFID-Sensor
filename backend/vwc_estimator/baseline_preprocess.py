@@ -11,10 +11,12 @@ from backend.feature_engineering import data_manager as dm
 def prepare_baseline_data():
 
     raw_df = dm.load_measurements(
-        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/02-Distance-Soil", 
+        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\02-Distance-Soil", 
         False
     )
     raw_df = pd.concat([raw_df], ignore_index=True)
+
+    raw_df = raw_df[np.abs(raw_df['power_dbm'] - 29.0) < 0.1].copy()
     
     # Far-field filtering
     D_ant = 0.2591

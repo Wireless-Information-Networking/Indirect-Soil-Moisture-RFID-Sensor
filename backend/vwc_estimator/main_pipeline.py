@@ -1061,7 +1061,7 @@ def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.Da
                                           config: PipelineConfig, logger: PipelineLogger) -> pd.DataFrame:
     """Extract ACTUAL alpha_wet estimates from full regression posterior samples."""
     if not posterior_path.exists():
-        raise FileNotFoundError(f"Full regression posterior not found: {posterior_path}")
+        raise FileNotFoundError(f"Posterior file not found: {posterior_path}")
     
     posterior_payload = torch.load(posterior_path, map_location='cpu')
     logger.info(f"Loaded posterior payload with keys: {list(posterior_payload.keys())}", "EXTRACT")
@@ -1071,90 +1071,53 @@ def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.Da
     if csv_path.exists():
         logger.info(f"Loading alpha_wet from CSV: {csv_path}", "EXTRACT")
         estimates_df = pd.read_csv(csv_path)
+        logger.info(f"CSV columns: {list(estimates_df.columns)}", "EXTRACT")
         
-        # GROUP BY VWC LEVEL - This is the key fix!
-        alpha_wet_df = estimates_df.groupby('vwc_obs').agg({
-        'delta_alpha_mean_np_per_m': 'first',
-        'delta_alpha_std_np_per_m': 'first', 
-        'distance_mean_m': 'first',  # ✅ CORRECT COLUMN NAME
-        'depth_mean_m': 'first'      # ✅ CORRECT COLUMN NAME
-        }).reset_index()
-        
-        alpha_wet_df = alpha_wet_df.rename(columns={
-            'vwc_obs': 'vwc',
-            'delta_alpha_mean_np_per_m': 'alpha_wet',
-            'delta_alpha_ci95_hi_np_per_m': 'alpha_wet_std',
-            'distance_m': 'distance'
-        })
-        
-        # Add power info
-        alpha_wet_df['power_dbm'] = wet_data['power_dbm'].iloc[0]
-        
-        logger.info(f"Loaded VWC-specific alpha_wet with {len(alpha_wet_df)} VWC levels", "EXTRACT")
-        logger.info(f"VWC levels: {sorted(alpha_wet_df['vwc'].unique())}", "EXTRACT")
-        logger.info(f"Alpha_wet range: [{alpha_wet_df['alpha_wet'].min():.4f}, {alpha_wet_df['alpha_wet'].max():.4f}] Np/m", "EXTRACT")
-        
-        return alpha_wet_df
-    
-    # Fallback to posterior extraction (your existing code)
-    if 'posterior' in posterior_payload:
-        posterior_dict = posterior_payload['posterior']
-        
-        if 'delta_alpha_direct' in posterior_dict:
-            alpha_wet_stats = posterior_dict['delta_alpha_direct']
+        # FIXED: Use 'vwc' instead of 'vwc_obs' AND check what columns exist
+        if 'vwc' in estimates_df.columns and len(estimates_df) > 0:
+            logger.info(f"Found {len(estimates_df)} VWC-alpha_wet pairs in CSV", "EXTRACT")
             
-            if isinstance(alpha_wet_stats, dict) and 'mean' in alpha_wet_stats:
-                mean_vals = alpha_wet_stats['mean']
-                std_vals = alpha_wet_stats.get('sd', alpha_wet_stats.get('std'))
-                
-                if torch.is_tensor(mean_vals):
-                    mean_vals = mean_vals.cpu().numpy()
-                if torch.is_tensor(std_vals) and std_vals is not None:
-                    std_vals = std_vals.cpu().numpy()
-                elif std_vals is None:
-                    std_vals = np.full_like(mean_vals, 0.005)
-                
-                # CRITICAL: Group wet_data by VWC and match with estimates
-                wet_grouped = wet_data.groupby('vwc').agg({
-                    'distance': 'mean',
-                    'power_dbm': 'first'
-                }).reset_index()
-                
-                # Match alpha_wet estimates to VWC groups
-                if len(mean_vals) == len(wet_data):
-                    # We have per-measurement estimates - group them by VWC
-                    wet_data_with_alpha = wet_data.copy()
-                    wet_data_with_alpha['alpha_wet_est'] = mean_vals
-                    wet_data_with_alpha['alpha_wet_std_est'] = std_vals if not np.isscalar(std_vals) else np.full(len(mean_vals), std_vals)
-                    
-                    # Group by VWC and take mean alpha_wet for each level
-                    alpha_wet_df = wet_data_with_alpha.groupby('vwc').agg({
-                        'alpha_wet_est': 'mean',
-                        'alpha_wet_std_est': 'mean',
-                        'distance': 'mean',
-                        'power_dbm': 'first'
-                    }).reset_index()
-                    
-                    alpha_wet_df = alpha_wet_df.rename(columns={
-                        'alpha_wet_est': 'alpha_wet',
-                        'alpha_wet_std_est': 'alpha_wet_std'
-                    })
-                    
-                else:
-                    # Fallback to your existing code
-                    logger.warning(f"Dimension mismatch: {len(mean_vals)} estimates vs {len(wet_data)} measurements. Using scalar approach.", "EXTRACT")
-                    alpha_wet_df = pd.DataFrame({
-                        'vwc': wet_grouped['vwc'].values,
-                        'alpha_wet': [float(np.mean(mean_vals))] * len(wet_grouped),
-                        'alpha_wet_std': [float(np.mean(std_vals)) if not np.isscalar(std_vals) else float(std_vals)] * len(wet_grouped),
-                        'distance': wet_grouped['distance'].values,
-                        'power_dbm': wet_grouped['power_dbm'].values
-                    })
-                
-                logger.info(f"Created VWC-specific alpha_wet DataFrame with {len(alpha_wet_df)} VWC levels", "EXTRACT")
-                return alpha_wet_df
+            # Aggregate by VWC levels (the CSV already has this done, but ensure consistency)
+            alpha_wet_df = estimates_df.groupby('vwc').agg({
+                'alpha_wet': 'mean',
+                'alpha_wet_std': 'mean',
+                'n_measurements': 'sum'
+            }).reset_index()
+            
+            # Add distance and power info from wet_data
+            wet_summary = wet_data.groupby('vwc').agg({
+                'distance': 'mean',
+                'power_dbm': 'first'
+            }).reset_index()
+            
+            alpha_wet_df = alpha_wet_df.merge(wet_summary, on='vwc', how='left')
+            logger.info(f"Extracted {len(alpha_wet_df)} VWC-alpha_wet pairs from CSV", "EXTRACT")
+            logger.info(f"VWC range: {alpha_wet_df['vwc'].min():.1f} - {alpha_wet_df['vwc'].max():.1f}%", "EXTRACT")
+            logger.info(f"Alpha_wet range: {alpha_wet_df['alpha_wet'].min():.4f} - {alpha_wet_df['alpha_wet'].max():.4f} Np/m", "EXTRACT")
+            
+            return alpha_wet_df
+        else:
+            logger.info(f"CSV missing 'vwc' column or empty. Available: {list(estimates_df.columns)}", "EXTRACT")
     
-    raise ValueError("Could not extract alpha_wet from posterior or CSV files.")
+    # Fallback to posterior extraction (if CSV method fails)
+    logger.info("Falling back to posterior extraction", "EXTRACT")
+    if 'posterior' in posterior_payload:
+        posterior_data = posterior_payload['posterior']
+        logger.info(f"Posterior sites available: {list(posterior_data.keys())}", "EXTRACT")
+        
+        # Look for delta_alpha_direct parameter
+        if 'delta_alpha_direct' in posterior_data:
+            logger.info("Found delta_alpha_direct in posterior", "EXTRACT")
+            return extract_parameter_values(posterior_data['delta_alpha_direct'], wet_data, 'delta_alpha_direct', logger)
+        
+        # Alternative parameter names
+        alternative_names = ['alpha_wet', 'delta_alpha', 'alpha_moisture']
+        for alt_name in alternative_names:
+            if alt_name in posterior_data:
+                logger.info(f"Found {alt_name} in posterior", "EXTRACT")
+                return extract_parameter_values(posterior_data[alt_name], wet_data, alt_name, logger)
+    
+    raise ValueError("Could not extract alpha_wet from posterior or CSV files. No suitable parameter found.")
 
 
 def extract_parameter_values(param_data, wet_data: pd.DataFrame, param_name: str, logger: PipelineLogger) -> pd.DataFrame:

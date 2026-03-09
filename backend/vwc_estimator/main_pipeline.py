@@ -44,6 +44,7 @@ class PipelineConfig:
         self.train_split = args.train_split
         self.out_dir = Path(args.out_dir)
         self.skip_preprocessing = args.skip_preprocessing
+        self.skip_baseline = args.skip_baseline
         self.skip_regular = args.skip_regular
         self.skip_differential = args.skip_differential
         self.skip_mcmc = args.skip_mcmc
@@ -690,35 +691,42 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
     """Run the regular model pipeline: baseline → full → vwc estimator."""
     logger.start_stage("REGULAR_PIPELINE")
     
-    # 1. Baseline regression (TRAIN)
-    logger.info("Running baseline regression on TRAINING data...", "REGULAR")
-    cmd = [
-        sys.executable, "baseline_regression.py",
-        "--csv", str(config.data_dir / "baseline_train.csv"),
-        "--out_dir", str(config.baseline_dir),
-        "--steps", str(config.baseline_steps),
-        "--lr", str(config.lr),
-        "--training_scheme", "three_phase",
-        "--seed", str(config.seed),
-        "--force_monostatic",
-        "--keep_only_ant", "2",
-        "--learn_rssi_offset",
-        "--replica_M", str(config.replica_M_baseline),
-        "--rssi_resolution_db", "1.0",
-        "--posterior_samples", "6000",
-        "--ppc_samples", "1200"
-    ]
+    # 1. Baseline regression (TRAIN) - ADD SKIP LOGIC
+    baseline_posterior_path = config.baseline_dir / "posterior_stage1_dry.pt"
     
-    if not config.skip_mcmc:
-        cmd.extend([
-            "--mcmc_samples", str(config.mcmc_samples),
-            "--mcmc_warmup", str(config.mcmc_warmup),
-            "--mcmc_chains", str(config.mcmc_chains)
-        ])
+    if config.skip_baseline and baseline_posterior_path.exists():
+        logger.info("Skipping baseline regression (using existing results)...", "REGULAR")
     else:
-        cmd.append("--skip_mcmc")
+        logger.info("Running baseline regression on TRAINING data...", "REGULAR")
+        cmd = [
+            sys.executable, "baseline_regression.py",
+            "--csv", str(config.data_dir / "baseline_train.csv"),
+            "--out_dir", str(config.baseline_dir),
+            "--steps", str(config.baseline_steps),
+            "--lr", str(config.lr),
+            "--training_scheme", "three_phase",
+            "--seed", str(config.seed),
+            "--force_monostatic",
+            "--keep_only_ant", "2",
+            "--learn_rssi_offset",
+            "--replica_M", str(config.replica_M_baseline),
+            "--rssi_resolution_db", "1.0",
+            "--posterior_samples", "6000",
+            "--ppc_samples", "1200"
+        ]
+        
+        if not config.skip_mcmc:
+            cmd.extend(["--mcmc_samples", str(config.mcmc_samples), 
+                       "--mcmc_warmup", str(config.mcmc_warmup), 
+                       "--mcmc_chains", str(config.mcmc_chains)])
+        else:
+            cmd.append("--skip_mcmc")
+        
+        run_command(cmd, logger, "BASELINE")
     
-    run_command(cmd, logger, "BASELINE")
+    # Verify baseline results exist
+    if not baseline_posterior_path.exists():
+        raise FileNotFoundError(f"Baseline posterior not found: {baseline_posterior_path}")
     
     # 2. Full regression (TRAIN)
     logger.info("Running full regression on TRAINING data...", "REGULAR")
@@ -1006,6 +1014,8 @@ def parse_arguments():
     # Pipeline control
     parser.add_argument("--skip_preprocessing", action="store_true",
                        help="Skip data preprocessing (use existing files)")
+    parser.add_argument("--skip_baseline", action="store_true",  # ADD THIS
+                       help="Skip baseline regression (use existing results)")
     parser.add_argument("--skip_regular", action="store_true",
                        help="Skip regular model pipeline")
     parser.add_argument("--skip_differential", action="store_true", 

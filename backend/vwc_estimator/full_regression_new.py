@@ -191,7 +191,7 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
                                    rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1):
     """
     Stage 2: Direct estimation of delta_alpha from wet soil RSSI measurements.
-    No k, p parameters - just estimate delta_alpha directly for each measurement.
+    FIXED: Groups delta_alpha by VWC levels since it's VWC-dependent.
     """
     N = len(ptx_meas) if y_rssi is None else len(y_rssi)
     
@@ -214,20 +214,21 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
     ctx_loc, ctx_sd = _expand_stats_or_fallback('C_TX', TXA, 3.0, 2.5, stage1_payload)
     
     with pyro.plate('tag_plate', T):
-        RCS_tag = pyro.sample('RCS_tag', dist.Normal(rcs_loc, rcs_sd))
+        RCS_tag = pyro.sample('RCS_tag', dist.Normal(rcs_loc, rcs_sd.clamp_min(1e-6)))
     with pyro.plate('tx_ant_plate', TXA):
-        G_TX = pyro.sample('G_TX', dist.Normal(gtx_loc, gtx_sd))
-        C_TX = pyro.sample('C_TX', dist.Normal(ctx_loc, ctx_sd))
+        G_TX = pyro.sample('G_TX', dist.Normal(gtx_loc, gtx_sd.clamp_min(1e-6)))
+        C_TX = pyro.sample('C_TX', dist.Normal(ctx_loc, ctx_sd.clamp_min(1e-6)))
     
     # RX antenna handling
     if tie_rx_to_tx:
-        pass  # Use same as TX
+        G_RX = G_TX  # Use same gains
+        C_RX = C_TX  # Use same cable losses
     else:
+        grx_loc, grx_sd = _expand_stats_or_fallback('G_RX', RXA, 6.0, 2.0, stage1_payload)
+        crx_loc, crx_sd = _expand_stats_or_fallback('C_RX', RXA, 3.0, 2.5, stage1_payload)
         with pyro.plate('rx_ant_plate', RXA):
-            mu_grx = pyro.sample('mu_GRX', dist.Normal(torch.tensor(6.0), torch.tensor(2.0)))
-            sigma_grx = pyro.sample('sigma_GRX', dist.HalfNormal(torch.tensor(2.0)))
-            pyro.sample('G_RX', dist.Normal(mu_grx, sigma_grx))
-            pyro.sample('C_RX', dist.Normal(mu_cl, sigma_cl))
+            G_RX = pyro.sample('G_RX', dist.Normal(grx_loc, grx_sd.clamp_min(1e-6)))
+            C_RX = pyro.sample('C_RX', dist.Normal(crx_loc, crx_sd.clamp_min(1e-6)))
 
     # Noise model
     sigma0_default = torch.tensor(float(rssi_resolution_db)/np.sqrt(12.0*max(int(replica_M),1)))
@@ -235,40 +236,61 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
 
     # RSSI offset calibration
     if learn_rssi_offset:
-        a_loc, a_sd = _expand_stats_or_fallback('alpha_rx', RXA, 0.0, 1.0, stage1_payload)
-        with pyro.plate('rx_cal_plate', RXA):
-            alpha_rx = pyro.sample('alpha_rx', dist.Normal(a_loc, a_sd))
+        rssi_offset_loc, rssi_offset_sd = _expand_stats_or_fallback('RSSI_offset', RXA, 0.0, 3.0, stage1_payload)
+        with pyro.plate('rssi_offset_plate', RXA):
+            rssi_offset_db = pyro.sample('RSSI_offset', dist.Normal(rssi_offset_loc, rssi_offset_sd.clamp_min(1e-6)))
     else:
-        alpha_rx = torch.zeros(RXA)
+        rssi_offset_db = torch.zeros(RXA)
 
-    # KEY CHANGE: Estimate delta_alpha directly for each measurement
+    # KEY FIX: Group delta_alpha by VWC levels
+    # Convert VWC to percentage if needed and round to avoid floating point issues
+    vwc_values = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
+    vwc_rounded = torch.round(vwc_values * 100) / 100  # Round to 2 decimal places
+    
+    # Get unique VWC levels
+    unique_vwc = torch.unique(vwc_rounded, sorted=True)
+    n_vwc_levels = len(unique_vwc)
+    
+    # Sample delta_alpha for each VWC level
+    with pyro.plate('vwc_levels_plate', n_vwc_levels):
+        delta_alpha_per_vwc = pyro.sample('delta_alpha_vwc', dist.HalfNormal(torch.tensor(0.05)))
+    
+    # Create mapping from VWC to delta_alpha
+    vwc_to_idx = {}
+    for i, vwc_val in enumerate(unique_vwc):
+        vwc_to_idx[float(vwc_val)] = i
+    
     with pyro.plate('data_plate', N):
-        # Direct estimation of delta_alpha (moisture-induced attenuation)
-        # Prior: HalfNormal(0.1) - expect 0-0.3 Np/m additional attenuation
-        delta_alpha = pyro.sample('delta_alpha', dist.HalfNormal(torch.tensor(0.1)))
+        # Map each observation to its VWC-specific delta_alpha
+        delta_alpha_obs = torch.zeros(N)
+        for i in range(N):
+            vwc_key = float(vwc_rounded[i])
+            vwc_idx = vwc_to_idx[vwc_key]
+            delta_alpha_obs[i] = delta_alpha_per_vwc[vwc_idx]
         
-        # Make delta_alpha available for analysis
-        pyro.deterministic('delta_alpha_direct', delta_alpha)
+        # Store for analysis
+        pyro.deterministic('delta_alpha_direct', delta_alpha_obs)
         
         # Sample true TX power
         P_TX_true = pyro.sample('P_TX', dist.Normal(ptx_meas, torch.tensor(1.0)))
         
         # Get equipment parameters for this measurement
-        gtx = G_TX.index_select(0, tx_idx)
-        clt = C_TX.index_select(0, tx_idx) 
-        rcs = RCS_tag.index_select(0, tag_idx)
+        gtx = G_TX[tx_idx] if tie_rx_to_tx else G_TX[tx_idx]
+        grx = G_TX[rx_idx] if tie_rx_to_tx else G_RX[rx_idx]
+        cltx = C_TX[tx_idx] if tie_rx_to_tx else C_TX[tx_idx]
+        clrx = C_TX[rx_idx] if tie_rx_to_tx else C_RX[rx_idx]
+        rcs = RCS_tag[tag_idx]
         
         # Physical model: wet soil RSSI prediction
-        # Uses alpha_dry (from Stage 1) + delta_alpha (estimated here)
-        total_alpha = alpha_dry + delta_alpha
-        mu = mu_wet_predictor_direct(P_TX_true, gtx, clt, rcs, D, lam, beta, lpol, total_alpha, depth)
+        total_alpha = alpha_dry + delta_alpha_obs
+        mu = mu_wet_predictor_direct(P_TX_true, gtx + grx, cltx + clrx, rcs, D, lam, beta, lpol, total_alpha, depth)
         
         # Add RSSI offset if learning it
         if learn_rssi_offset: 
-            mu = mu + alpha_rx.index_select(0, rx_idx)
+            mu = mu + rssi_offset_db[rx_idx]
         
         # Observation model
-        sigma_total = torch.sqrt(sigma_rx**2 + sigma_emp**2) if sigma_emp is not None else sigma_rx
+        sigma_total = torch.sqrt(sigma_rx**2 + sigma_emp**2) if sigma_emp is not None else sigma_rx.expand(N)
         
         if y_rssi is not None:
             # Training: condition on observed RSSI
@@ -730,34 +752,57 @@ def save_json(path, payload):
     with open(path,'w',encoding='utf-8') as f: json.dump(_tensor_to_jsonable(payload), f, indent=2, ensure_ascii=False)
 
 def export_delta_alpha_outputs(path_csv, ppc, mapping):
-    """Export direct delta-alpha estimates to CSV."""
-    df_use = ppc['df_use'].copy()
-    y=ppc['tensors'][0].detach().cpu().numpy()
-    D=ppc['tensors'][3].detach().cpu().numpy()
-    depth=ppc['tensors'][4].detach().cpu().numpy()
-    vwc=ppc['tensors'][5].detach().cpu().numpy()
-    dm=ppc['delta_alpha_mean'].detach().cpu().numpy()
-    dl=ppc['delta_alpha_lo'].detach().cpu().numpy()
-    dh=ppc['delta_alpha_hi'].detach().cpu().numpy()
+    """Export delta_alpha estimates grouped by VWC levels."""
+    df_list = []
     
-    out=pd.DataFrame({
-        'rssi_obs_dbm':y,
-        'distance_m':D,
-        'depth_m':depth,
-        'vwc_obs':vwc,
-        'delta_alpha_mean_np_per_m':dm,
-        'delta_alpha_ci95_lo_np_per_m':dl,
-        'delta_alpha_ci95_hi_np_per_m':dh
-    })
+    vwc_obs = ppc['meta']['vwc_obs']
+    delta_alpha_samples = ppc['delta_alpha_direct']  # [n_posterior, n_data]
     
-    # Add original columns
-    for c in ['EPC','tag_name','antenna','tx_ant','rx_ant','source_file', mapping.get('vwc_col','vwc')]:
-        if isinstance(c,str) and c in df_use.columns and c not in out.columns: 
-            out[c]=df_use[c].values
+    # Convert to numpy
+    vwc_vals = vwc_obs.detach().cpu().numpy()
+    delta_samples = delta_alpha_samples.detach().cpu().numpy()
     
-    path_csv=Path(path_csv); path_csv.parent.mkdir(parents=True, exist_ok=True)
-    out.to_csv(path_csv,index=False)
-    return str(path_csv)
+    # Group by VWC
+    unique_vwc = np.unique(np.round(vwc_vals, 2))
+    
+    for vwc_level in unique_vwc:
+        # Find all measurements at this VWC level
+        vwc_mask = np.abs(vwc_vals - vwc_level) < 0.01
+        vwc_indices = np.where(vwc_mask)[0]
+        
+        if len(vwc_indices) > 0:
+            # Get delta_alpha samples for this VWC level (should be identical)
+            vwc_delta_samples = delta_samples[:, vwc_indices[0]]  # Take first index (they should be the same)
+            
+            # Compute statistics
+            delta_mean = np.mean(vwc_delta_samples)
+            delta_std = np.std(vwc_delta_samples)
+            delta_q025 = np.quantile(vwc_delta_samples, 0.025)
+            delta_q975 = np.quantile(vwc_delta_samples, 0.975)
+            
+            df_list.append({
+                'vwc': vwc_level,
+                'alpha_wet': delta_mean,
+                'alpha_wet_std': delta_std,
+                'alpha_wet_q025': delta_q025,
+                'alpha_wet_q975': delta_q975,
+                'n_measurements': len(vwc_indices),
+                'distance_mean': np.mean(ppc['meta']['D'].detach().cpu().numpy()[vwc_indices]),
+                'power_dbm_mean': np.mean(ppc['meta']['ptx_meas'].detach().cpu().numpy()[vwc_indices])
+            })
+    
+    if df_list:
+        df = pd.DataFrame(df_list)
+        df = df.sort_values('vwc').reset_index(drop=True)
+        
+        path = Path(path_csv)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(path, index=False)
+        
+        print(f"[OK] Exported VWC-grouped delta_alpha to: {path}")
+        print(f"     {len(df)} VWC levels, alpha_wet range: [{df['alpha_wet'].min():.4f}, {df['alpha_wet'].max():.4f}] Np/m")
+    else:
+        print("[WARNING] No delta_alpha data to export")
 
 # ------------------------------ PLOTTING HELPERS ------------------------------ #
 def _savefig(path, dpi=180):

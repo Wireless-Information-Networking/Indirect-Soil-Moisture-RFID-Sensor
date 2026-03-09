@@ -11,7 +11,7 @@ from backend.feature_engineering import data_manager as dm
 def prepare_baseline_data():
 
     raw_df = dm.load_measurements(
-        r"C:\Users\NMB\Desktop\WINLAB\Wireless-Sensor\Indirect-Soil-Moisture-RFID-Sensor\data\02-Distance-Soil", 
+        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/02-Distance-Soil", 
         False
     )
     raw_df = pd.concat([raw_df], ignore_index=True)

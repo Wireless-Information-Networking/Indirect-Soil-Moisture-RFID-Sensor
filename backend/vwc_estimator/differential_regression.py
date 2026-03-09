@@ -137,23 +137,31 @@ def model_differential_stage2_wet(delta_rssi, depth_diff, vwc_obs, sigma_diff_em
                                  stage1_posterior, 
                                  rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, 
                                  replica_M=1):
-    """
-    Stage 2: Differential model for wet soil - estimate alpha_wet (VWC-dependent).
-    
-    Physics: Δ_RSSI = -17.372 * (alpha_dry + alpha_wet) * (d1 - d2)
-    Target: alpha_wet (moisture-induced attenuation) for later VWC modeling
-    """
+    """Complete Stage 2 implementation"""
     N = len(delta_rssi)
     
     # Sequential priors from Stage 1
     alpha_dry = _sample_seq_halfnormal("alpha_dry", torch.tensor(0.2), stage1_posterior)
     sigma_rx = _sample_seq_halfnormal("sigma_rx", torch.tensor(0.5), stage1_posterior)
     
-    # KEY TARGET: alpha_wet (moisture-induced attenuation increment)
-    # This will be VWC-dependent in future modeling steps
-    alpha_wet = pyro.sample("alpha_wet", dist.HalfNormal(torch.tensor(0.1)))
+    # KEY: Sample one alpha_wet per unique VWC level
+    unique_vwc = torch.unique(vwc_obs)
+    n_vwc_levels = len(unique_vwc)
     
-    # Differential noise (same as Stage 1)
+    # Sample alpha_wet for each VWC level
+    with pyro.plate("vwc_levels_plate", n_vwc_levels):
+        alpha_wet_levels = pyro.sample("alpha_wet", dist.HalfNormal(torch.tensor(0.1)))
+    
+    # Map VWC observations to alpha_wet values
+    alpha_wet = torch.zeros_like(vwc_obs)
+    for i, vwc_val in enumerate(unique_vwc):
+        mask = (vwc_obs == vwc_val)
+        alpha_wet[mask] = alpha_wet_levels[i]
+    
+    # Store for later extraction
+    pyro.deterministic("alpha_wet_mapped", alpha_wet)
+    
+    # Differential noise
     sigma_diff_model = sigma_rx * np.sqrt(2.0)
     
     with pyro.plate("data_plate", N):
@@ -235,7 +243,7 @@ def default_training_scheme(total_steps=6000):
 def fit_differential_stage1_dry(df, *, total_steps=6000, lr=5e-3, seed=0, 
                                 rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1,
                                 training_scheme="three_phase", verbose=True):
-    """Fit Stage 1 differential dry soil model."""
+    """Complete Stage 1 training"""
     start_time = time.time()
     
     pyro.set_rng_seed(seed)
@@ -249,15 +257,9 @@ def fit_differential_stage1_dry(df, *, total_steps=6000, lr=5e-3, seed=0,
     
     # Training schedule
     if training_scheme == "single":
-        schedule = [{"name": "single", "steps": int(total_steps), "lr": float(lr)}]
+        schedule = [{"name": "single", "steps": total_steps, "lr": lr}]
     elif training_scheme == "three_phase":
         schedule = default_training_scheme(total_steps)
-        if lr is not None:
-            schedule = [
-                {"name": "warmup",    "steps": schedule[0]["steps"], "lr": float(2.0 * lr)},
-                {"name": "main_fit",  "steps": schedule[1]["steps"], "lr": float(lr)},
-                {"name": "fine_tune", "steps": schedule[2]["steps"], "lr": float(0.4 * lr)},
-            ]
     
     # Training
     training_start = time.time()
@@ -267,21 +269,16 @@ def fit_differential_stage1_dry(df, *, total_steps=6000, lr=5e-3, seed=0,
     
     for phase in schedule:
         if verbose:
-            print(f"\n[STAGE1] Starting phase: {phase['name']} | steps={phase['steps']} | lr={phase['lr']}")
+            print(f"[INFO] Phase '{phase['name']}': {phase['steps']} steps at lr={phase['lr']}")
         
         phase_losses = _run_svi_phase(
             model_closure, guide, 
-            steps=phase["steps"], lr=phase["lr"], 
-            verbose=verbose, phase_name=f"STAGE1-{phase['name']}"
+            steps=phase['steps'], lr=phase['lr'], 
+            verbose=verbose, phase_name=phase['name']
         )
         
+        phase_ranges.append((global_step, global_step + len(phase_losses)))
         all_losses.extend(phase_losses)
-        phase_ranges.append({
-            "name": phase["name"],
-            "start_step": global_step + 1,
-            "end_step": global_step + len(phase_losses),
-            "lr": phase["lr"]
-        })
         global_step += len(phase_losses)
     
     end_time = time.time()
@@ -313,7 +310,7 @@ def fit_differential_stage1_dry(df, *, total_steps=6000, lr=5e-3, seed=0,
 def fit_differential_stage2_wet(df, *, stage1_posterior, total_steps=6000, lr=5e-3, seed=0,
                                rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1,
                                training_scheme="three_phase", verbose=True):
-    """Fit Stage 2 differential wet soil model."""
+    """Complete Stage 2 training"""
     start_time = time.time()
     
     pyro.set_rng_seed(seed)
@@ -330,15 +327,9 @@ def fit_differential_stage2_wet(df, *, stage1_posterior, total_steps=6000, lr=5e
     
     # Training schedule (same as Stage 1)
     if training_scheme == "single":
-        schedule = [{"name": "single", "steps": int(total_steps), "lr": float(lr)}]
+        schedule = [{"name": "single", "steps": total_steps, "lr": lr}]
     elif training_scheme == "three_phase":
         schedule = default_training_scheme(total_steps)
-        if lr is not None:
-            schedule = [
-                {"name": "warmup",    "steps": schedule[0]["steps"], "lr": float(2.0 * lr)},
-                {"name": "main_fit",  "steps": schedule[1]["steps"], "lr": float(lr)},
-                {"name": "fine_tune", "steps": schedule[2]["steps"], "lr": float(0.4 * lr)},
-            ]
     
     # Training
     training_start = time.time()
@@ -348,21 +339,16 @@ def fit_differential_stage2_wet(df, *, stage1_posterior, total_steps=6000, lr=5e
     
     for phase in schedule:
         if verbose:
-            print(f"\n[STAGE2] Starting phase: {phase['name']} | steps={phase['steps']} | lr={phase['lr']}")
+            print(f"[INFO] Phase '{phase['name']}': {phase['steps']} steps at lr={phase['lr']}")
         
         phase_losses = _run_svi_phase(
-            model_closure, guide,
-            steps=phase["steps"], lr=phase["lr"],
-            verbose=verbose, phase_name=f"STAGE2-{phase['name']}"
+            model_closure, guide, 
+            steps=phase['steps'], lr=phase['lr'], 
+            verbose=verbose, phase_name=phase['name']
         )
         
+        phase_ranges.append((global_step, global_step + len(phase_losses)))
         all_losses.extend(phase_losses)
-        phase_ranges.append({
-            "name": phase["name"],
-            "start_step": global_step + 1,
-            "end_step": global_step + len(phase_losses),
-            "lr": phase["lr"]
-        })
         global_step += len(phase_losses)
     
     end_time = time.time()

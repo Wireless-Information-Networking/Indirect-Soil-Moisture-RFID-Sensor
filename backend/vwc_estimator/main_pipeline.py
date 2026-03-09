@@ -430,33 +430,50 @@ def extract_alpha_wet_data_regular(config: PipelineConfig, logger: PipelineLogge
 def extract_alpha_wet_data_differential(config: PipelineConfig, logger: PipelineLogger):
     """Extract REAL alpha_wet estimates from differential wet stage results."""
     try:
-        # Load differential wet data splits  
-        diff_wet_train = pd.read_csv(config.data_dir / "differential_wet_train.csv")
-        diff_wet_test = pd.read_csv(config.data_dir / "differential_wet_test.csv")
+        logger.info("Extracting alpha_wet from differential Stage 2 results...", "EXTRACT")
         
-        logger.info(f"Extracting differential alpha_wet for {len(diff_wet_train)} train + {len(diff_wet_test)} test samples", "EXTRACT")
-        
-        # Extract from differential wet stage posterior
+        # Load differential wet posterior
         posterior_path = config.diff_wet_dir / "posterior_differential_stage2_wet.pt"
-        alpha_wet_train_df = extract_alpha_wet_from_differential(
+        
+        # Load original differential wet training data for VWC mapping
+        diff_wet_train_path = config.data_dir / "differential_wet_train.csv"
+        diff_wet_test_path = config.data_dir / "differential_wet_test.csv"
+        
+        if not diff_wet_train_path.exists() or not diff_wet_test_path.exists():
+            raise FileNotFoundError(f"Differential wet data files not found: {diff_wet_train_path}, {diff_wet_test_path}")
+        
+        diff_wet_train = pd.read_csv(diff_wet_train_path)
+        diff_wet_test = pd.read_csv(diff_wet_test_path)
+        
+        # Extract alpha_wet for training data
+        logger.info("Extracting training alpha_wet...", "EXTRACT")
+        alpha_wet_train = extract_alpha_wet_from_differential(
             posterior_path, diff_wet_train, config, logger
         )
-        alpha_wet_test_df = extract_alpha_wet_from_differential(
+        
+        # Extract alpha_wet for test data using same posterior
+        logger.info("Extracting test alpha_wet...", "EXTRACT")  
+        alpha_wet_test = extract_alpha_wet_from_differential(
             posterior_path, diff_wet_test, config, logger
         )
         
         # Save both datasets
-        alpha_wet_train_df.to_csv(config.diff_vwc_dir / "alpha_wet_vwc_train.csv", index=False)
-        alpha_wet_test_df.to_csv(config.diff_vwc_dir / "alpha_wet_vwc_test.csv", index=False)
+        train_path = config.diff_vwc_dir / "alpha_wet_vwc_train.csv"
+        test_path = config.diff_vwc_dir / "alpha_wet_vwc_test.csv"
         
-        logger.info(f"Saved differential alpha_wet train data: {len(alpha_wet_train_df)} points", "EXTRACT")
-        logger.info(f"Saved differential alpha_wet test data: {len(alpha_wet_test_df)} points", "EXTRACT")
+        config.diff_vwc_dir.mkdir(parents=True, exist_ok=True)
         
-        return alpha_wet_train_df, alpha_wet_test_df
+        alpha_wet_train.to_csv(train_path, index=False)
+        alpha_wet_test.to_csv(test_path, index=False)
+        
+        logger.info(f"Saved differential alpha_wet training data: {len(alpha_wet_train)} rows to {train_path}", "EXTRACT")
+        logger.info(f"Saved differential alpha_wet test data: {len(alpha_wet_test)} rows to {test_path}", "EXTRACT")
+        
+        return True
         
     except Exception as e:
-        logger.error(f"Failed to extract differential alpha_wet data: {e}", "EXTRACT")
-        raise
+        logger.error(f"Failed to extract alpha_wet from differential results: {e}", "EXTRACT")
+        return False
 
 def evaluate_regular_pipeline_on_test(config: PipelineConfig, logger: PipelineLogger) -> Dict:
     """Evaluate the complete regular pipeline on test data."""
@@ -1208,26 +1225,21 @@ def extract_alpha_wet_from_differential(posterior_path: Path, diff_wet_data: pd.
                                       config: PipelineConfig, logger: PipelineLogger) -> pd.DataFrame:
     """Extract ACTUAL alpha_wet from differential wet stage posterior."""
     if not posterior_path.exists():
-        raise FileNotFoundError(f"Differential wet posterior not found: {posterior_path}")
+        raise FileNotFoundError(f"Differential posterior not found: {posterior_path}")
     
     posterior_payload = torch.load(posterior_path, map_location='cpu')
     logger.info(f"Loaded differential posterior with keys: {list(posterior_payload.keys())}", "EXTRACT")
     
     if 'posterior' in posterior_payload:
         posterior_dict = posterior_payload['posterior']
-        logger.info(f"Differential posterior contains sites: {list(posterior_dict.keys())}", "EXTRACT")
         
-        # Look for alpha_wet parameter in differential model
-        if 'alpha_wet' in posterior_dict:
-            alpha_wet_data = posterior_dict['alpha_wet']
-            return extract_parameter_values(alpha_wet_data, diff_wet_data, 'alpha_wet', logger)
+        # Try different parameter names for alpha_wet
+        alpha_wet_candidates = ['alpha_wet', 'alpha_wet_mapped', 'alpha_wet_levels']
         
-        # Try alternative names for differential model
-        alternative_names = ['alpha_moisture', 'delta_alpha_wet', 'attenuation_increment']
-        for alt_name in alternative_names:
-            if alt_name in posterior_dict:
-                logger.info(f"Found differential parameter: {alt_name}", "EXTRACT")
-                return extract_parameter_values(posterior_dict[alt_name], diff_wet_data, alt_name, logger)
+        for param_name in alpha_wet_candidates:
+            if param_name in posterior_dict:
+                logger.info(f"Found parameter '{param_name}' for alpha_wet extraction", "EXTRACT")
+                return extract_parameter_values(posterior_dict[param_name], diff_wet_data, param_name, logger)
     
     raise ValueError("Could not extract alpha_wet from differential posterior. No alpha_wet parameter found.")
 

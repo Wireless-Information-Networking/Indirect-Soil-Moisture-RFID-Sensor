@@ -79,6 +79,8 @@ def prepare_differential_dry_data():
         r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/02-Distance-Soil", 
         False
     )
+
+    raw_dry_df = raw_dry_df[np.abs(raw_dry_df['power_dbm'] - 29.0) < 0.1].copy()
     
     # Far-field filtering
     D_ant = 0.2591  # Antenna separation 
@@ -173,6 +175,8 @@ def prepare_differential_wet_data():
     
     # Combine all VWC data
     raw_wet_df = pd.concat([raw_df4, raw_df8, raw_df12, raw_df16], ignore_index=True)
+
+    raw_wet_df = raw_wet_df[np.abs(raw_wet_df['power_dbm'] - 29.0) < 0.1].copy()
     
     print(f"[INFO] Combined VWC data: {len(raw_wet_df)} measurements")
     print(f"[INFO] VWC range: {raw_wet_df['vwc'].min():.1f}% to {raw_wet_df['vwc'].max():.1f}%")

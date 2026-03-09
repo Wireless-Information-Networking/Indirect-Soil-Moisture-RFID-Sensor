@@ -1309,7 +1309,7 @@ def main():
     da_mean = svi_ppc['delta_alpha_mean'].detach().cpu().numpy()
     da_lo = svi_ppc['delta_alpha_lo'].detach().cpu().numpy()
     da_hi = svi_ppc['delta_alpha_hi'].detach().cpu().numpy()
-    vwc_obs = svi_ppc['tensors'][5].detach().cpu().numpy()
+    vwc_obs = svi_ppc['meta']['vwc_obs'].detach().cpu().numpy()
     
     run_summary = {
         'args': vars(args),

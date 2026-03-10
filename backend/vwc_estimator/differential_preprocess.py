@@ -203,6 +203,11 @@ def prepare_differential_dry_data():
     
     # Merge on matching measurement conditions
     merge_cols = ["distance", "antenna", "power_dbm", "frequencyMHz"]
+
+    # Debug: Check what columns actually exist before merge
+    print(f"[DEBUG] Shallow columns: {df_shallow.columns.tolist()}")
+    print(f"[DEBUG] Deep columns: {df_deep.columns.tolist()}")
+    print(f"[DEBUG] Merge columns: {merge_cols}")
     
     df_diff = df_shallow.merge(
         df_deep, 
@@ -210,38 +215,60 @@ def prepare_differential_dry_data():
         suffixes=("_shallow", "_deep"),
         how="inner"
     )
+
+    # Debug: Check merge results
+    print(f"[DEBUG] After merge columns: {df_diff.columns.tolist()}")
+    print(f"[INFO] Matched pairs: {len(df_diff)} differential measurements")
     
     if df_diff.empty:
         raise ValueError("No matching measurement conditions between tags!")
     
     print(f"[INFO] Matched pairs: {len(df_diff)} differential measurements")
     
-    # Calculate differential quantities
-    df_diff["delta_rssi"] = df_diff["rssi_shallow"] - df_diff["rssi_deep"]
-    df_diff["depth_diff"] = df_diff["depth_shallow"] - df_diff["depth_deep"] 
+   # **FIX**: Use the correct column names after merge
+    # Check which RSSI columns actually exist
+    rssi_shallow_col = None
+    rssi_deep_col = None
     
-    # Combined empirical noise (assuming independent)
-    df_diff["sigma_diff_emp"] = np.sqrt(
-        df_diff["sigma_obs_emp_shallow"]**2 + df_diff["sigma_obs_emp_deep"]**2
+    for col in df_diff.columns:
+        if 'rssi_mean' in col and 'shallow' in col:
+            rssi_shallow_col = col
+        elif 'rssi_mean' in col and 'deep' in col:
+            rssi_deep_col = col
+    
+    if rssi_shallow_col is None or rssi_deep_col is None:
+        print(f"[ERROR] Could not find RSSI columns after merge")
+        print(f"[ERROR] Available columns: {df_diff.columns.tolist()}")
+        raise ValueError("Missing RSSI columns after merge")
+    
+    print(f"[DEBUG] Using RSSI columns: {rssi_shallow_col} - {rssi_deep_col}")
+    
+    # Calculate differential RSSI
+    df_diff["delta_rssi"] = df_diff[rssi_shallow_col] - df_diff[rssi_deep_col]
+    
+    # Calculate combined empirical uncertainty
+    sigma_shallow_col = rssi_shallow_col.replace('rssi_mean', 'sigma_obs_emp')
+    sigma_deep_col = rssi_deep_col.replace('rssi_mean', 'sigma_obs_emp') 
+    
+    df_diff["sigma_delta_emp"] = np.sqrt(
+        df_diff[sigma_shallow_col]**2 + df_diff[sigma_deep_col]**2
     )
     
-    # Keep essential columns
-    keep_cols = [
-        "delta_rssi", "depth_diff", "distance", "antenna", 
-        "power_dbm", "frequencyMHz", "lambda_shallow", "sigma_diff_emp",
-        "n_shallow", "n_deep"
+    # Clean up column names and keep essential columns
+    essential_cols = [
+        "distance", "antenna", "power_dbm", "frequencyMHz", "lambda",
+        "delta_rssi", "sigma_delta_emp"
     ]
     
-    df_final = df_diff[keep_cols].copy()
-    df_final = df_final.rename(columns={"lambda_shallow": "lambda"})
+    # Add depth difference
+    df_diff["depth_diff"] = df_diff["tag_depth_deep"] - df_diff["tag_depth_shallow"] 
+    essential_cols.append("depth_diff")
     
-    # Filter for antenna 2 (consistent with your other scripts)
-    df_final = df_final[df_final["antenna"] == 2].reset_index(drop=True)
+    # Select and clean final columns
+    df_final = df_diff[essential_cols].copy()
     
-    print(f"[INFO] Final differential dataset: {len(df_final)} measurements")
-    print(f"[INFO] Depth difference: {df_final['depth_diff'].iloc[0]:.3f} m")
-    print(f"[INFO] Delta RSSI range: {df_final['delta_rssi'].min():.1f} to {df_final['delta_rssi'].max():.1f} dB")
-    print(f"[INFO] Distance range: {df_final['distance'].min():.1f} to {df_final['distance'].max():.1f} m")
+    print(f"[INFO] Final differential dry data: {len(df_final)} measurements")
+    print(f"[INFO] Delta RSSI range: {df_final['delta_rssi'].min():.2f} to {df_final['delta_rssi'].max():.2f} dB")
     
     return df_final
 

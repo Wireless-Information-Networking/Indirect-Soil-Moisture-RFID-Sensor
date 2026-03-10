@@ -250,9 +250,9 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
                                           return_inverse=True)
     n_vwc_levels = len(unique_vwc)
     
-    if y_rssi is not None:  # Training mode
-        print(f"[MODEL] Sampling {n_vwc_levels} VWC-level delta_alpha parameters for {N} measurements")
-        print(f"[MODEL] VWC levels: {unique_vwc.tolist()}")
+    #if y_rssi is not None:  # Training mode
+    #    print(f"[MODEL] Sampling {n_vwc_levels} VWC-level delta_alpha parameters for {N} measurements")
+    #    print(f"[MODEL] VWC levels: {unique_vwc.tolist()}")
     
     # **CORE FIX: Sample one delta_alpha per VWC level**
     with pyro.plate('vwc_levels_plate', n_vwc_levels):

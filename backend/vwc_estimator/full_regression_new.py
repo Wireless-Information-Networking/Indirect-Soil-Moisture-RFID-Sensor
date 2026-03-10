@@ -1062,8 +1062,22 @@ def plot_delta_alpha_distribution_comparison(svi_ppc, mcmc_predictions, out_path
     """Compare delta_alpha distributions from SVI vs MCMC."""
     
     # Extract delta_alpha samples
-    svi_delta_alpha = svi_ppc['delta_alpha_stack'].detach().cpu().numpy()
-    mcmc_delta_alpha = mcmc_predictions.get('delta_alpha_direct', mcmc_predictions.get('delta_alpha')).detach().cpu().numpy()
+    svi_delta_alpha = svi_ppc['delta_alpha_direct'].detach().cpu().numpy()
+    # Extract MCMC delta_alpha with proper error handling
+    mcmc_delta_alpha = None
+    if mcmc_predictions is not None:
+        # Try multiple possible keys
+        for key in ['delta_alpha_direct', 'delta_alpha', 'delta_alpha_wet']:
+            if key in mcmc_predictions:
+                mcmc_delta_alpha = mcmc_predictions[key]
+                break
+    if mcmc_delta_alpha is None:
+        print("[WARNING] No delta_alpha found in MCMC predictions.")
+        if mcmc_predictions is not None:
+            print("[DEBUG] Available MCMC keys:", list(mcmc_predictions.keys()))
+        else:
+            print("[DEBUG] MCMC predictions is None")
+    mcmc_delta_alpha = mcmc_delta_alpha.detach().cpu().numpy()
     
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
     

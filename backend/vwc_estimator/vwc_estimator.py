@@ -723,7 +723,7 @@ def plot_vwc_predictions_vs_observations(vwc_true, vwc_pred, out_path):
     
     # Add point labels
     for i, (true_val, pred_val) in enumerate(zip(vwc_true, vwc_pred)):
-        plt.annotate(f'{true_val:.0f}\%', (true_val, pred_val), 
+        plt.annotate(rf'{true_val:.0f}\%', (true_val, pred_val), 
                     xytext=(5, 5), textcoords='offset points', fontsize=9)
     
     # Calculate and display metrics
@@ -982,7 +982,7 @@ def main():
         p_mean = p_samples_svi if torch.is_tensor(p_samples_svi) else torch.tensor(p_samples_svi)
         
         if verbose:
-            print(f"[DEBUG] Model parameters: k={k_mean:.4f}, p={p_mean:.3f}")
+            print(f"[DEBUG] Model parameters: k={k_mean.item():.4f}, p={p_mean.item():.3f}")
             print(f"[DEBUG] Alpha_wet obs: {alpha_wet_obs}")
         
         # Predict VWC from observed alpha_wet (returns fractional VWC)

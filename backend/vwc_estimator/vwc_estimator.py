@@ -139,43 +139,35 @@ def delta_alpha_vwc_model(vwc_fraction, k, p, porosity=DEFAULT_POROSITY):
     saturation_ratio = (vwc_fraction / porosity).clamp(min=EPS, max=1.0)
     return k * torch.pow(saturation_ratio, p)
 
+# In model_vwc_attenuation(), change the priors:
+
 def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
-    """
-    Bayesian model for VWC-attenuation relationship.
-    
-    Model: alpha_wet ~ Normal(k × (VWC/φ)^p, alpha_wet_std)
-    
-    Priors:
-    - k ~ HalfNormal(0.1)  # Attenuation scale [Np/m]
-    - p ~ TruncatedNormal(2.0, 1.0, low=1.0)  # Curvature ≥ 1
-    """
+    """Bayesian model for VWC-attenuation relationship."""
     N = len(vwc_obs)
     
-    # Priors based on physical expectations
-    k = pyro.sample("k", dist.HalfNormal(torch.tensor(0.5)))  # Attenuation scale
+    # **FIX: Priors adapted to your extreme data range**
+    # Your alpha_wet goes up to 4.46, so k needs to be much larger
+    k = pyro.sample("k", dist.HalfNormal(torch.tensor(5.0)))  # Increased from 0.5 to 5.0
     
-    # Curvature exponent: p ≥ 1, with prior centered at 2.0 (square-law like)
-    p_unconstrained = pyro.sample("p_unconstrained", dist.Normal(torch.tensor(1.5), torch.tensor(0.5)))
-    p = torch.nn.functional.softplus(p_unconstrained) + 1.0  # Ensures p ≥ 1
-    
-    # Store constrained parameter
+    # **FIX: Lower p to reduce exponential growth**
+    p_unconstrained = pyro.sample("p_unconstrained", dist.Normal(torch.tensor(0.5), torch.tensor(0.3)))  # Reduced
+    p = torch.nn.functional.softplus(p_unconstrained) + 1.0
     pyro.deterministic("p", p)
 
-    # FIXED: Add observation noise term to prevent overfitting
-    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.1)))
+    # **FIX: Much larger observation noise for your data**
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.5)))  # Increased
     
     with pyro.plate("data_plate", N):
-
-        # **FIX: Ensure VWC is fractional for model**
+        # Ensure VWC is fractional for model
         vwc_fractional = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
-
+        
         # VWC-attenuation relationship
         alpha_wet_pred = delta_alpha_vwc_model(vwc_fractional, k, p, porosity)
 
-        # FIXED: Combined uncertainty (model + observation)
+        # Combined uncertainty
         total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2)
         
-        # Likelihood with heteroskedastic noise
+        # Likelihood
         pyro.sample("alpha_wet", dist.Normal(alpha_wet_pred, total_std), obs=alpha_wet_obs)
 
 def model_vwc_attenuation_unconditioned(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):

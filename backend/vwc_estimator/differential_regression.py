@@ -869,10 +869,6 @@ def main():
         # Metrics
         svi_metrics = compute_comprehensive_metrics(delta_true, delta_samples)
         
-        # Extract alpha_wet estimates (the key target)
-        alpha_wet_samples = predictions["alpha_wet"].detach().cpu().numpy()
-        alpha_wet_mean = np.mean(alpha_wet_samples, axis=0)
-        alpha_wet_std = np.std(alpha_wet_samples, axis=0)
         
         # **ADD: Extract and print results**
         ppc = predictions  # For consistency with your variable naming
@@ -947,8 +943,8 @@ def main():
             "mcmc_metrics": mcmc_metrics,
             "mcmc_timing": mcmc_timing,
             "alpha_wet_results": {
-                "mean": float(alpha_wet_mean),
-                "std": float(alpha_wet_std),
+                "mean": alpha_wet_mean.tolist() if isinstance(alpha_wet_mean, np.ndarray) else float(alpha_wet_mean),
+                "std": alpha_wet_std.tolist() if isinstance(alpha_wet_std, np.ndarray) else float(alpha_wet_std),
                 "vwc_range": [float(vwc_obs.min()), float(vwc_obs.max())]
             },
             "stage": "differential_stage2_wet"

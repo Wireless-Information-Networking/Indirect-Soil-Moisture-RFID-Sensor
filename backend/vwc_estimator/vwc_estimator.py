@@ -545,6 +545,35 @@ def predict_vwc_from_alpha_wet(alpha_wet_values, k_samples, p_samples, porosity=
     
     return vwc_predictions
 
+
+# Add this function after the model definition:
+
+def predict_vwc_from_alpha(alpha_wet, k, p, porosity):
+    """
+    Solve inverse problem: VWC = φ × (Δα/k)^(1/p)
+    
+    Args:
+        alpha_wet: Observed attenuation [Np/m]
+        k: Scale parameter [Np/m] 
+        p: Curvature parameter
+        porosity: Soil porosity
+    
+    Returns:
+        vwc_pred: Predicted VWC
+    """
+    # Ensure positive values
+    alpha_wet = torch.clamp(alpha_wet, min=1e-6)
+    k = torch.clamp(k, min=1e-6)
+    p = torch.clamp(p, min=1e-6)
+    
+    # Inverse relationship: VWC = φ × (Δα/k)^(1/p)
+    vwc_pred = porosity * torch.pow(alpha_wet / k, 1.0 / p)
+    
+    # Clamp to physical limits
+    vwc_pred = torch.clamp(vwc_pred, min=0.0, max=porosity)
+    
+    return vwc_pred
+
 # =================================================================================================================================== #
 # PLOTTING FUNCTIONS
 # =================================================================================================================================== #
@@ -606,7 +635,7 @@ def plot_vwc_attenuation_relationship(vwc_obs, alpha_wet_obs, k_samples, p_sampl
     
     # Plot observations
     plt.scatter(vwc_obs, alpha_wet_obs, s=40, alpha=0.7, color='red', 
-               label=r'Observed $\Delta alpha (VWC)$', zorder=3, edgecolors='darkred')
+               label=r'Observed $\Delta \alpha (VWC)$', zorder=3, edgecolors='darkred')
     
     # Plot model posterior uncertainty
     n_curves = min(200, len(k_samples))
@@ -627,7 +656,7 @@ def plot_vwc_attenuation_relationship(vwc_obs, alpha_wet_obs, k_samples, p_sampl
             label=f'Model: k={k_mean:.3f}, p={p_mean:.2f}', zorder=2)
     
     plt.xlabel('VWC')
-    plt.ylabel(r'$\Delta alpha (VWC)$ [Np/m]')
+    plt.ylabel(r'$\Delta \alpha (VWC)$ [Np/m]')
     plt.title(title)
     plt.legend()
     plt.grid(True, alpha=0.3)
@@ -668,31 +697,50 @@ def plot_parameter_posteriors(k_samples, p_samples, out_path):
     plt.suptitle('VWC-Attenuation Model Parameters')
     _savefig(out_path)
 
-def plot_vwc_predictions_vs_observations(vwc_obs, vwc_pred_samples, out_path):
-    """Plot VWC predictions vs observations."""
-    vwc_obs = vwc_obs.detach().cpu().numpy() if torch.is_tensor(vwc_obs) else np.array(vwc_obs)
-    vwc_pred_samples = vwc_pred_samples.detach().cpu().numpy() if torch.is_tensor(vwc_pred_samples) else np.array(vwc_pred_samples)
-    
-    vwc_mean = np.mean(vwc_pred_samples, axis=0)
-    vwc_std = np.std(vwc_pred_samples, axis=0)
+
+# Add this plotting function:
+
+def plot_vwc_predictions_vs_observations(vwc_true, vwc_pred, out_path):
+    """Plot predicted vs observed VWC with perfect prediction line."""
+    # Convert to numpy
+    vwc_true = vwc_true.detach().cpu().numpy() if torch.is_tensor(vwc_true) else np.array(vwc_true)
+    vwc_pred = vwc_pred.detach().cpu().numpy() if torch.is_tensor(vwc_pred) else np.array(vwc_pred)
     
     plt.figure(figsize=(6, 6))
     
-    # 1:1 line
-    vwc_min, vwc_max = min(vwc_obs.min(), vwc_mean.min()), max(vwc_obs.max(), vwc_mean.max())
-    plt.plot([vwc_min, vwc_max], [vwc_min, vwc_max], 'k--', alpha=0.7, linewidth=2, label='1:1 line')
+    # Scatter plot
+    plt.scatter(vwc_true, vwc_pred, s=80, alpha=0.8, color='blue', 
+               edgecolors='darkblue', linewidth=1.5, zorder=3)
     
-    # Error bars
-    plt.errorbar(vwc_obs, vwc_mean, yerr=2*vwc_std, fmt='o', capsize=4, alpha=0.7, 
-                color='blue', label=r'Predicted VWC $\pm 2\sigma$')
+    # Perfect prediction line (y = x)
+    min_vwc = min(vwc_true.min(), vwc_pred.min())
+    max_vwc = max(vwc_true.max(), vwc_pred.max())
+    plt.plot([min_vwc, max_vwc], [min_vwc, max_vwc], 'k--', alpha=0.8, 
+             linewidth=2, label='Perfect Prediction')
     
-    plt.xlabel('Observed VWC [fraction]')
-    plt.ylabel('Predicted VWC [fraction]')
+    # Add point labels
+    for i, (true_val, pred_val) in enumerate(zip(vwc_true, vwc_pred)):
+        plt.annotate(f'{true_val:.0f}\%', (true_val, pred_val), 
+                    xytext=(5, 5), textcoords='offset points', fontsize=9)
+    
+    # Calculate and display metrics
+    mae = np.mean(np.abs(vwc_pred - vwc_true))
+    rmse = np.sqrt(np.mean((vwc_pred - vwc_true)**2))
+    r2 = 1 - np.sum((vwc_true - vwc_pred)**2) / np.sum((vwc_true - np.mean(vwc_true))**2)
+    
+    plt.text(0.05, 0.95, fr'MAE: {mae:.2f}\%\nRMSE: {rmse:.2f}\%\n$R^2$: {r2:.3f}', 
+             transform=plt.gca().transAxes, verticalalignment='top',
+             bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
+    
+    plt.xlabel(r'Observed VWC [\%]')
+    plt.ylabel(r'Predicted VWC [\%]')
     plt.title('VWC Predictions vs Observations')
-    plt.legend()
     plt.grid(True, alpha=0.3)
-    plt.axis('equal')
+    plt.legend()
     
+    # Equal aspect ratio
+    plt.axis('equal')
+    plt.tight_layout()
     _savefig(out_path)
 
 # =================================================================================================================================== #
@@ -902,6 +950,51 @@ def main():
         print(f"[WARNING] SVI prediction failed: {e}")
         metrics_svi = {}
 
+# In main(), after the posterior analysis, add VWC prediction:
+
+    # **ADD: VWC Prediction & Validation**
+    if verbose:
+        print(f"[VWC-EST] Computing VWC predictions...")
+    
+    # Convert VWC to fractional units (0-1) if needed
+    vwc_obs_frac = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
+    
+    # SVI VWC Predictions
+    with torch.no_grad():
+        # Use posterior mean parameters
+        k_mean = k_samples_svi if torch.is_tensor(k_samples_svi) else torch.tensor(k_samples_svi)
+        p_mean = p_samples_svi if torch.is_tensor(p_samples_svi) else torch.tensor(p_samples_svi)
+        
+        # Predict VWC from observed alpha_wet
+        vwc_pred_svi = predict_vwc_from_alpha(alpha_wet_obs, k_mean, p_mean, args.porosity)
+        
+        # Convert back to percentage if needed
+        if vwc_obs.max() > 1.0:
+            vwc_pred_svi_pct = vwc_pred_svi * 100.0
+            vwc_true_pct = vwc_obs
+        else:
+            vwc_pred_svi_pct = vwc_pred_svi
+            vwc_true_pct = vwc_obs_frac
+    
+    # **Correct VWC Metrics (not alpha_wet metrics)**
+    vwc_mae = torch.mean(torch.abs(vwc_pred_svi_pct - vwc_true_pct)).item()
+    vwc_rmse = torch.sqrt(torch.mean((vwc_pred_svi_pct - vwc_true_pct)**2)).item()
+    
+    # R² for VWC predictions
+    vwc_true_np = vwc_true_pct.detach().cpu().numpy()
+    vwc_pred_np = vwc_pred_svi_pct.detach().cpu().numpy()
+    vwc_r2 = 1 - np.sum((vwc_true_np - vwc_pred_np)**2) / np.sum((vwc_true_np - np.mean(vwc_true_np))**2)
+    
+    if verbose:
+        print(f"[VWC-EST] VWC Prediction Performance:")
+        print(f"  MAE: {vwc_mae:.3f}% VWC")
+        print(f"  RMSE: {vwc_rmse:.3f}% VWC") 
+        print(f"  R²: {vwc_r2:.3f}")
+        
+        print(f"\n[VWC-EST] VWC Predictions vs Observations:")
+        for i, (true_vwc, pred_vwc) in enumerate(zip(vwc_true_pct, vwc_pred_svi_pct)):
+            print(f"  Point {i+1}: True={true_vwc:.1f}%, Pred={pred_vwc:.1f}%, Error={abs(true_vwc-pred_vwc):.1f}%")
+
     # **ADD: Generate plots (if not skipped)**
     if not args.skip_plots:
         try:
@@ -930,12 +1023,11 @@ def main():
                 figs_dir / "parameter_posteriors_svi.pdf"
             )
             
-            # 4. VWC predictions vs observations (if available)
-            if 'vwc_pred_svi' in locals():
-                plot_vwc_predictions_vs_observations(
-                    vwc_obs, vwc_pred_svi,
-                    figs_dir / "vwc_predictions_vs_observations.pdf"
-                )
+            # 4. VWC predictions vs observations
+            plot_vwc_predictions_vs_observations(
+                vwc_true_pct, vwc_pred_svi_pct,
+                figs_dir / "vwc_predictions_vs_observations.pdf"
+            )
             
             # 5. MCMC parameter posteriors (if available)
             if mcmc_results is not None:

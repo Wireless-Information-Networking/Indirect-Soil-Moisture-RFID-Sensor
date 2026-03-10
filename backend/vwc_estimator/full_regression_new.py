@@ -363,6 +363,7 @@ def fit_stage2_direct_delta_alpha(df, *, stage1_payload, total_steps=6000, lr=5e
     )
     
     guide = AutoNormal(model_closure)
+    optimizer = ClippedAdam({'lr': lr, 'clip_norm': 5.0, 'weight_decay': 1e-4})
     if training_scheme=='single': 
         schedule=[{'name':'single','steps':int(total_steps),'lr':float(lr)}]
     else:
@@ -476,6 +477,22 @@ def mcmc_posterior_predictive_fixed(mcmc, tensors, stage1_payload, *,
     if total_samples > ns_subsample:
         indices = torch.randperm(total_samples)[:ns_subsample]
         samples = {k: v[indices] for k, v in samples.items()}
+
+    # Extract delta_alpha from MCMC samples directly
+    delta_alpha_samples = None
+    for key in ['delta_alpha_per_vwc', 'delta_alpha_direct', 'delta_alpha']:
+        if key in samples:
+            delta_alpha_raw = samples[key]
+            print(f"[DEBUG] Found delta_alpha in MCMC samples: {key} shape={delta_alpha_raw.shape}")
+            
+            # Map VWC-level parameters to individual measurements
+            y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T = tensors
+            vwc_values = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
+            unique_vwc, vwc_indices = torch.unique(torch.round(vwc_values * 1000) / 1000, return_inverse=True)
+            
+            # Expand to per-measurement
+            delta_alpha_samples = delta_alpha_raw[:, vwc_indices]  # [n_samples, n_measurements]
+            break
     
     # Create unconditioned model for prediction
     unconditioned_model = _build_stage2_model_closure_unconditioned_direct(
@@ -516,6 +533,11 @@ def mcmc_posterior_predictive_fixed(mcmc, tensors, stage1_payload, *,
         
         if 'y' not in predictions:
             raise KeyError(f"Could not find prediction samples in MCMC output. Available keys: {list(predictions.keys())}")
+    
+    # Include delta_alpha in predictions
+    if delta_alpha_samples is not None:
+        predictions['delta_alpha_direct'] = delta_alpha_samples
+        predictions['delta_alpha_per_vwc'] = samples.get('delta_alpha_per_vwc', delta_alpha_samples)
     
     return predictions, samples
 
@@ -1102,8 +1124,8 @@ def plot_delta_alpha_distribution_comparison(svi_ppc, mcmc_predictions, out_path
             # Plot only SVI results
             plt.figure(figsize=(10, 6))
             svi_flat = svi_delta_alpha.flatten()
-            plt.hist(svi_flat, bins=50, alpha=0.7, label='SVI δα', density=True, color='blue')
-            plt.xlabel('δα [Np/m]')
+            plt.hist(svi_flat, bins=50, alpha=0.7, label=r'SVI $\Delta \alpha$', density=True, color='blue')
+            plt.xlabel(r'$\Delta \alpha$ [Np/m]')
             plt.ylabel('Density') 
             plt.title('Delta Alpha Distribution (SVI Only - MCMC Failed)')
             plt.legend()
@@ -1149,7 +1171,7 @@ def plot_delta_alpha_distribution_comparison(svi_ppc, mcmc_predictions, out_path
         # Add value labels
         for i, (bar, mean, std) in enumerate(zip(bars, means, stds)):
             ax2.text(bar.get_x() + bar.get_width()/2., bar.get_height() + std,
-                    f'{mean:.4f}±{std:.4f}', ha='center', va='bottom', fontsize=9)
+                    f'{mean:.4f}$\pm${std:.4f}', ha='center', va='bottom', fontsize=9)
         
         plt.tight_layout()
         _savefig(out_path)

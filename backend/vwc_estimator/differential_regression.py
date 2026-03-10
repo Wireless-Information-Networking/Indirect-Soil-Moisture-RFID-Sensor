@@ -524,12 +524,16 @@ def plot_training_curve(losses, out_path, phase_ranges=None, title_suffix="", sm
         x_smooth = np.arange(w, len(y) + 1)
         plt.plot(x_smooth, y_smooth, linewidth=2.0, label=f"Moving average (w={w})")
     
-    # Phase markers
+    # FIX: Phase markers - handle tuple format
     if phase_ranges:
-        for phase in phase_ranges:
-            if phase["start_step"] > 1:
-                plt.axvline(phase["start_step"], linestyle="--", linewidth=1.0, alpha=0.5)
-            plt.text(phase["start_step"], np.nanmin(y), phase["name"], 
+        for i, (start_step, end_step) in enumerate(phase_ranges):
+            if start_step > 1:
+                plt.axvline(start_step, linestyle="--", linewidth=1.0, alpha=0.5)
+            
+            # Add phase names if available
+            phase_names = ["warmup", "main_fit", "fine_tune"]
+            phase_name = phase_names[i] if i < len(phase_names) else f"phase_{i}"
+            plt.text(start_step + 10, np.nanmin(y), phase_name, 
                     rotation=90, va="bottom", ha="left", fontsize=8)
     
     plt.xlabel("SVI step")

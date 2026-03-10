@@ -837,7 +837,7 @@ def plot_vwc_attenuation_relationship(vwc_obs, alpha_wet_obs, k_samples, p_sampl
     alpha_high = np.percentile(predictions, 95, axis=0)
     alpha_mean = np.mean(predictions, axis=0)
     
-    plt.fill_between(vwc_plot, alpha_low, alpha_high, alpha=0.3, color='blue', label='90% Uncertainty')
+    plt.fill_between(vwc_plot, alpha_low, alpha_high, alpha=0.3, color='blue', label='90\% Uncertainty')
     plt.plot(vwc_plot, alpha_mean, 'b-', linewidth=2, label='Mean Prediction')
     
     # Plot data points

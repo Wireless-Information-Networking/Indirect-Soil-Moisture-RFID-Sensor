@@ -723,10 +723,17 @@ def predict_vwc_from_alpha_sigmoid(alpha_wet, k, p, alpha_max, porosity):
     """
     Solve inverse sigmoid problem: VWC = φ × (p + log((α_max/α) - 1) / k)
     """
-    # Ensure valid inputs
-    alpha_wet = torch.clamp(alpha_wet, min=1e-6, max=alpha_max * 0.999)
+    # Convert all inputs to tensors and ensure they're scalars or broadcastable
+    alpha_wet = torch.as_tensor(alpha_wet, dtype=torch.float32)
+    k = torch.as_tensor(k, dtype=torch.float32)
+    p = torch.as_tensor(p, dtype=torch.float32)
+    alpha_max = torch.as_tensor(alpha_max, dtype=torch.float32)
+    porosity = torch.as_tensor(porosity, dtype=torch.float32)
+    
+    # Ensure valid inputs - use scalar values for min/max in clamp
+    alpha_wet = torch.clamp(alpha_wet, min=1e-6, max=float(alpha_max * 0.999))
     k = torch.clamp(k, min=1e-6)
-    alpha_max = torch.clamp(alpha_max, min=alpha_wet.max() + 1e-3)
+    alpha_max = torch.clamp(alpha_max, min=float(alpha_wet.max()) + 1e-3)
     
     # Inverse sigmoid: saturation_ratio = p + log((α_max/α) - 1) / k
     ratio_term = (alpha_max / alpha_wet) - 1.0
@@ -737,7 +744,7 @@ def predict_vwc_from_alpha_sigmoid(alpha_wet, k, p, alpha_max, porosity):
     
     # Convert to VWC
     vwc_pred = saturation_ratio * porosity
-    vwc_pred = torch.clamp(vwc_pred, min=0.0, max=porosity)
+    vwc_pred = torch.clamp(vwc_pred, min=0.0, max=float(porosity))
     
     return vwc_pred
 

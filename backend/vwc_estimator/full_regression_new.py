@@ -482,6 +482,29 @@ def mcmc_posterior_predictive_fixed(mcmc, tensors, stage1_payload, *,
     if 'delta_alpha_direct' not in predictions and 'delta_alpha' in predictions:
         predictions['delta_alpha_direct'] = predictions['delta_alpha']
     
+# FIX: The key issue - MCMC uses 'y_rssi' as the observation site name, not 'y'
+    if 'y_rssi' in predictions and 'y' not in predictions:
+        predictions['y'] = predictions['y_rssi']
+    elif 'rssi_pred' in predictions and 'y' not in predictions:
+        predictions['y'] = predictions['rssi_pred']
+    elif 'obs' in predictions and 'y' not in predictions:
+        predictions['y'] = predictions['obs']
+    
+    # Ensure we have the prediction samples under 'y' key
+    if 'y' not in predictions:
+        # Last resort: look for any tensor with the right shape
+        y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T = tensors
+        target_shape = y.shape
+        
+        for key, value in predictions.items():
+            if torch.is_tensor(value) and value.shape[-len(target_shape):] == target_shape:
+                predictions['y'] = value
+                print(f"[MCMC FIX] Using '{key}' as prediction samples")
+                break
+        
+        if 'y' not in predictions:
+            raise KeyError(f"Could not find prediction samples in MCMC output. Available keys: {list(predictions.keys())}")
+    
     return predictions, samples
 
 # ------------------------------ COMPREHENSIVE METRICS ------------------------------ #
@@ -1352,7 +1375,26 @@ def main():
         )
         
         # Extract MCMC predictive results
-        mcmc_y_samples = mcmc_predictions['y']
+        if 'y' in mcmc_predictions:
+            mcmc_y_samples = mcmc_predictions['y']
+        elif 'y_rssi' in mcmc_predictions:
+            mcmc_y_samples = mcmc_predictions['y_rssi']
+        elif 'rssi_pred' in mcmc_predictions:
+            mcmc_y_samples = mcmc_predictions['rssi_pred']
+        else:
+            # Find the first tensor that matches our data shape
+            y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T = tensors
+            target_shape = y.shape
+            
+            mcmc_y_samples = None
+            for key, value in mcmc_predictions.items():
+                if torch.is_tensor(value) and value.shape[-len(target_shape):] == target_shape:
+                    mcmc_y_samples = value
+                    print(f"[DEBUG] Using '{key}' as MCMC prediction samples")
+                    break
+            
+            if mcmc_y_samples is None:
+                raise KeyError(f"Could not find MCMC prediction samples. Available keys: {list(mcmc_predictions.keys())}")
         mcmc_y_mean = mcmc_y_samples.mean(dim=0)
         
         # Compute comprehensive MCMC metrics

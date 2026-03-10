@@ -168,9 +168,9 @@ def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEF
 
         # **FIX: Ensure VWC is fractional for model**
         vwc_fractional = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
-        
+
         # VWC-attenuation relationship
-        alpha_wet_pred = delta_alpha_vwc_model(vwc_obs, k, p, porosity)
+        alpha_wet_pred = delta_alpha_vwc_model(vwc_fractional, k, p, porosity)
 
         # FIXED: Combined uncertainty (model + observation)
         total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2)

@@ -977,11 +977,33 @@ def main():
             
             # Alpha_wet vs VWC scatter
             plt.figure(figsize=(8, 6))
-            plt.scatter(vwc_obs, alpha_wet_samples, s=10, alpha=0.6)
-            plt.xlabel("VWC [%]")
-            plt.ylabel(r"$\alpha_{wet}$ [Np/m]")
-            plt.title("Moisture-Induced Attenuation vs VWC")
-            plt.grid(True, alpha=0.3)
+            if 'alpha_wet' in ppc and len(alpha_wet_mean) > 1:
+                # Get unique VWC levels and indices
+                vwc_values = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
+                unique_vwc, vwc_indices = np.unique(np.round(vwc_values * 1000) / 1000, return_inverse=True)
+                
+                # Map alpha_wet[vwc_level] to individual measurements
+                alpha_wet_per_measurement = alpha_wet_mean[vwc_indices]  # Map VWC-level to measurements
+                
+                # Create scatter plot
+                plt.figure(figsize=(8, 6))
+                plt.scatter(vwc_obs, alpha_wet_per_measurement, s=20, alpha=0.7, label='Alpha_wet estimates')
+                
+                # Add error bars for VWC levels
+                for i, vwc_level in enumerate([4, 8, 12, 16, 20]):
+                    if i < len(alpha_wet_mean):
+                        mask = np.abs(vwc_obs - vwc_level) < 0.1
+                        if np.any(mask):
+                            vwc_x = vwc_obs[mask]
+                            mean_y = np.full_like(vwc_x, alpha_wet_mean[i])
+                            std_y = alpha_wet_std[i]
+                            plt.errorbar(vwc_x.mean(), alpha_wet_mean[i], yerr=std_y, 
+                                    fmt='ro', capsize=5, capthick=2, markersize=8)
+                
+                plt.xlabel('VWC [%]')
+                plt.ylabel(r'$\alpha_{wet}$ [Np/m]')
+                plt.title('Moisture-Induced Attenuation vs VWC')
+                plt.grid(True, alpha=0.3)
             _savefig(figs_dir / "alpha_wet_vs_vwc.png")
     
     if verbose:

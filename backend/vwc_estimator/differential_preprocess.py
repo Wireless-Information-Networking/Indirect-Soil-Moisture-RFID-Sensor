@@ -51,18 +51,7 @@ def validate_vwc_levels(df, expected_levels=[4, 8, 12, 16, 20]):
     return df
 
 def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
-    """
-    Process data for a single tag at a specific depth.
-    
-    Args:
-        raw_df: Raw measurement dataframe
-        tag_id: EPC/tag identifier 
-        depth_cm: Tag burial depth in cm
-        bin_d: Distance binning resolution in meters
-        
-    Returns:
-        Processed dataframe for this tag
-    """
+    """Process data for a single tag at a specific depth."""
     # Filter for this tag
     df_tag = raw_df[raw_df["EPC"] == tag_id].copy()
     
@@ -76,12 +65,11 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
     
     # Aggregate by measurement conditions
     agg_cols = ["distance_bin", "antenna", "power_dbm", "frequencyMHz"]
-    if "vwc" in df_tag.columns:
-        agg_cols.append("vwc")
-
     has_vwc = "vwc" in df_tag.columns
+    if has_vwc:
+        agg_cols.append("vwc")
     
-        # Aggregation functions
+    # Aggregation functions
     agg_dict = {
         "rssi": ["mean", "std", "count"],
         "distance": "first", 
@@ -90,29 +78,45 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
     }
     
     # Add VWC aggregation if present
-    if "vwc" in df_tag.columns:
-        agg_dict["vwc"] = "mean"  # Will be rounded later
+    if has_vwc:
+        agg_dict["vwc"] = "mean"
     
     df_agg = df_tag.groupby(agg_cols).agg(agg_dict).reset_index()
     
-    # FIX: Build column names dynamically based on actual columns
-    base_group_cols = ["distance_bin", "antenna", "power_dbm", "frequencyMHz"]
-    new_col_names = base_group_cols.copy()
+    # DEBUG: Check what pandas actually created
+    print(f"[DEBUG] df_agg.columns after groupby: {list(df_agg.columns)}")
+    print(f"[DEBUG] df_agg.columns length: {len(df_agg.columns)}")
+    print(f"[DEBUG] has_vwc: {has_vwc}")
     
-    if has_vwc:
-        new_col_names.append("vwc")
+    # SAFE FIX: Use pandas' automatic flattening
+    # First, flatten multi-level column names
+    if isinstance(df_agg.columns, pd.MultiIndex):
+        # Flatten the MultiIndex columns
+        flat_cols = []
+        for col in df_agg.columns:
+            if col[1] == '':  # This is a groupby column (no aggregation)
+                flat_cols.append(col[0])
+            else:  # This is an aggregated column
+                if col[0] == 'rssi':
+                    if col[1] == 'mean':
+                        flat_cols.append('rssi_mean')
+                    elif col[1] == 'std':
+                        flat_cols.append('rssi_std') 
+                    elif col[1] == 'count':
+                        flat_cols.append('n_measurements')
+                elif col[1] == 'first':
+                    flat_cols.append(col[0])
+                elif col[1] == 'mean' and col[0] == 'vwc':
+                    flat_cols.append('vwc')
+                else:
+                    flat_cols.append(f"{col[0]}_{col[1]}")
+        
+        df_agg.columns = flat_cols
     
-    # Add the aggregated columns
-    new_col_names.extend([
-        "rssi_mean", "rssi_std", "n_measurements", 
-        "distance", "depth", "lambda"
-    ])
-    
-    # Flatten column names
-    df_agg.columns = new_col_names
+    print(f"[DEBUG] Final columns: {list(df_agg.columns)}")
     
     # FIX: Convert and map VWC if present
-    if has_vwc:
+    if has_vwc and 'vwc' in df_agg.columns:
         # Convert fractional VWC to percentage if needed
         if df_agg['vwc'].max() <= 1.0:
             df_agg['vwc'] = df_agg['vwc'] * 100

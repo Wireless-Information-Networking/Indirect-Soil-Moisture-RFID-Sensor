@@ -37,13 +37,17 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
     if "vwc" in df_tag.columns:
         agg_cols.append("vwc")
     
-    # Aggregation functions
+        # Aggregation functions
     agg_dict = {
         "rssi": ["mean", "std", "count"],
         "distance": "first", 
         "depth": "first",
         "lambda": "first"
     }
+    
+    # Add VWC aggregation if present
+    if "vwc" in df_tag.columns:
+        agg_dict["vwc"] = "mean"  # Will be rounded later
     
     df_agg = df_tag.groupby(agg_cols).agg(agg_dict).reset_index()
     
@@ -55,6 +59,10 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
         "rssi_mean", "rssi_std", "n_measurements", 
         "distance", "depth", "lambda"
     ]
+    
+    # FIX: Round VWC if present
+    if "vwc" in df_agg.columns:
+        df_agg['vwc'] = np.round(df_agg['vwc']).astype(int)
     
     # Calculate empirical observation noise
     df_agg["sigma_obs_emp"] = df_agg["rssi_std"] / np.sqrt(df_agg["n_measurements"])

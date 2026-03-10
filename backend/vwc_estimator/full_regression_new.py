@@ -195,6 +195,7 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
     """
     N = len(ptx_meas) if y_rssi is None else len(y_rssi)
     
+    # [Keep all your existing parameter sampling code - beta, lpol, alpha_dry, equipment params, etc.]
     # Sample all the same parameters from Stage 1 (using sequential priors)
     beta = _sample_seq_normal('beta', torch.tensor(1.0), torch.tensor(1.0), stage1_payload)
     lpol = _sample_seq_normal('L_pol', torch.tensor(6.0), torch.tensor(0.5), stage1_payload)
@@ -241,34 +242,45 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
     else:
         offset_rx = torch.zeros(RXA)
 
+    # **FIXED VWC GROUPING** - This is the key change
     vwc_values = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
     
-    # Instead of grouping by unique values, sample one delta_alpha PER MEASUREMENT
-    # This preserves all your data points
-    with pyro.plate('data_plate', N):
-        # Sample individual delta_alpha for each measurement
-        # Use VWC as a feature to inform the prior, but don't discretize
+    # Find unique VWC levels with proper tolerance
+    unique_vwc, vwc_indices = torch.unique(torch.round(vwc_values * 1000) / 1000, 
+                                          return_inverse=True)
+    n_vwc_levels = len(unique_vwc)
+    
+    if y_rssi is not None:  # Training mode
+        print(f"[MODEL] Sampling {n_vwc_levels} VWC-level delta_alpha parameters for {N} measurements")
+        print(f"[MODEL] VWC levels: {unique_vwc.tolist()}")
+    
+    # **CORE FIX: Sample one delta_alpha per VWC level**
+    with pyro.plate('vwc_levels_plate', n_vwc_levels):
+        # VWC-informed prior
+        vwc_normalized = unique_vwc / (unique_vwc.max() + 1e-6)
+        delta_alpha_scale = 0.05 + 0.15 * vwc_normalized  # 0.05 to 0.20 range
         
-        # VWC-informed prior: higher VWC -> higher delta_alpha expectation
-        vwc_normalized = vwc_values / vwc_values.max()  # Normalize to [0,1]
-        delta_alpha_scale = 0.05 + 0.15 * vwc_normalized  # Scale from 0.05 to 0.20
-        
-        delta_alpha_per_obs = pyro.sample('delta_alpha_direct', 
+        delta_alpha_per_vwc = pyro.sample('delta_alpha_per_vwc', 
                                          dist.HalfNormal(delta_alpha_scale))
-        
-        # Total attenuation
+    
+    # Map VWC-level parameters to individual measurements
+    delta_alpha_per_obs = delta_alpha_per_vwc[vwc_indices]
+    
+    # Store deterministic quantities for analysis
+    pyro.deterministic("delta_alpha_direct", delta_alpha_per_obs)
+    pyro.deterministic("delta_alpha_per_vwc", delta_alpha_per_vwc)  # This is what MCMC should use
+    pyro.deterministic("unique_vwc", unique_vwc)
+    pyro.deterministic("vwc_indices", vwc_indices.float())
+    
+    # **Rest of the physics model stays the same**
+    with pyro.plate('data_plate', N):
         total_alpha = alpha_dry + delta_alpha_per_obs
         
-        # Physics prediction
         mu_pred = mu_wet_predictor_direct(
             ptx_meas, gtx_db[tx_idx], (cl_db[tx_idx] + crx_db[rx_idx])/2, 
             rcs_tag[tag_idx], D, lam, beta, lpol, total_alpha, depth
         ) + offset_rx[rx_idx]
         
-        # Store VWC observations in deterministic node for later use
-        pyro.deterministic("vwc_obs", vwc_obs)
-        
-        # Observation model
         if sigma_emp is not None:
             sigma_obs = torch.sqrt(sigma_rx**2 + sigma_emp**2)
         else:
@@ -1059,55 +1071,94 @@ def plot_prediction_comparison(y_true, svi_pred, mcmc_pred, out_path):
     _savefig(out_path)
 
 def plot_delta_alpha_distribution_comparison(svi_ppc, mcmc_predictions, out_path):
-    """Compare delta_alpha distributions from SVI vs MCMC."""
+    """Compare delta_alpha distributions from SVI vs MCMC with proper error handling."""
     
-    # Extract delta_alpha samples
-    svi_delta_alpha = svi_ppc['delta_alpha_direct'].detach().cpu().numpy()
-    # Extract MCMC delta_alpha with proper error handling
-    mcmc_delta_alpha = None
-    if mcmc_predictions is not None:
-        # Try multiple possible keys
-        for key in ['delta_alpha_direct', 'delta_alpha', 'delta_alpha_wet']:
-            if key in mcmc_predictions:
-                mcmc_delta_alpha = mcmc_predictions[key]
-                break
-    if mcmc_delta_alpha is None:
-        print("[WARNING] No delta_alpha found in MCMC predictions.")
+    try:
+        # Extract SVI delta_alpha
+        svi_delta_alpha = svi_ppc.get('delta_alpha_direct', svi_ppc.get('delta_alpha'))
+        if svi_delta_alpha is None:
+            print("[WARNING] No delta_alpha found in SVI predictions. Skipping plot.")
+            return
+        
+        svi_delta_alpha = svi_delta_alpha.detach().cpu().numpy()
+        
+        # Extract MCMC delta_alpha with proper error handling
+        mcmc_delta_alpha = None
         if mcmc_predictions is not None:
-            print("[DEBUG] Available MCMC keys:", list(mcmc_predictions.keys()))
-        else:
-            print("[DEBUG] MCMC predictions is None")
-    mcmc_delta_alpha = mcmc_delta_alpha.detach().cpu().numpy()
-    
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
-    
-    # Distribution comparison
-    ax1.hist(svi_delta_alpha.flatten(), bins=50, alpha=0.6, density=True, label='SVI', color='blue')
-    ax1.hist(mcmc_delta_alpha.flatten(), bins=50, alpha=0.6, density=True, label='MCMC', color='orange')
-    ax1.set_xlabel(r'$\Delta \alpha$ [Np/m]')
-    ax1.set_ylabel('Density')
-    ax1.set_title(r'$\Delta \alpha$ Distribution Comparison')
-    ax1.legend()
-    ax1.grid(True, alpha=0.3)
-    
-    # Mean estimates vs VWC (if available)
-    if 'meta' in svi_ppc:
-        vwc = svi_ppc['meta']['vwc_obs'].detach().cpu().numpy()
+            # Try multiple possible keys
+            for key in ['delta_alpha_direct', 'delta_alpha_per_vwc', 'delta_alpha', 'delta_alpha_wet']:
+                if key in mcmc_predictions and mcmc_predictions[key] is not None:
+                    mcmc_delta_alpha = mcmc_predictions[key]
+                    print(f"[DEBUG] Found MCMC delta_alpha using key: {key}")
+                    break
         
-        svi_mean = np.mean(svi_delta_alpha, axis=0)
-        mcmc_mean = np.mean(mcmc_delta_alpha, axis=0)
+        if mcmc_delta_alpha is None:
+            print("[WARNING] No valid delta_alpha found in MCMC predictions.")
+            if mcmc_predictions is not None:
+                print(f"[DEBUG] Available MCMC keys: {list(mcmc_predictions.keys())}")
+            else:
+                print("[DEBUG] MCMC predictions is None")
+            
+            # Plot only SVI results
+            plt.figure(figsize=(10, 6))
+            svi_flat = svi_delta_alpha.flatten()
+            plt.hist(svi_flat, bins=50, alpha=0.7, label='SVI δα', density=True, color='blue')
+            plt.xlabel('δα [Np/m]')
+            plt.ylabel('Density') 
+            plt.title('Delta Alpha Distribution (SVI Only - MCMC Failed)')
+            plt.legend()
+            plt.grid(True, alpha=0.3)
+            _savefig(out_path)
+            print(f"[INFO] Saved SVI-only delta_alpha plot to {out_path}")
+            return
         
-        sort_idx = np.argsort(vwc)
-        ax2.plot(vwc[sort_idx], svi_mean[sort_idx], label='SVI', linewidth=2, color='blue')
-        ax2.plot(vwc[sort_idx], mcmc_mean[sort_idx], label='MCMC', linewidth=2, color='orange')
-        ax2.set_xlabel('VWC')
+        # Convert MCMC data
+        mcmc_delta_alpha = mcmc_delta_alpha.detach().cpu().numpy()
+        
+        # Create comparison plot
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6))
+        
+        # Left plot: Distribution comparison
+        svi_flat = svi_delta_alpha.flatten()
+        mcmc_flat = mcmc_delta_alpha.flatten()
+        
+        ax1.hist(svi_flat, bins=50, alpha=0.6, density=True, label='SVI', color='blue')
+        ax1.hist(mcmc_flat, bins=50, alpha=0.6, density=True, label='MCMC', color='orange')
+        ax1.set_xlabel(r'$\Delta \alpha$ [Np/m]')
+        ax1.set_ylabel('Density')
+        ax1.set_title(r'$\Delta \alpha$ Distribution Comparison')
+        ax1.legend()
+        ax1.grid(True, alpha=0.3)
+        
+        # Right plot: Summary statistics
+        svi_mean = np.mean(svi_flat)
+        svi_std = np.std(svi_flat)
+        mcmc_mean = np.mean(mcmc_flat)
+        mcmc_std = np.std(mcmc_flat)
+        
+        methods = ['SVI', 'MCMC']
+        means = [svi_mean, mcmc_mean]
+        stds = [svi_std, mcmc_std]
+        
+        bars = ax2.bar(methods, means, yerr=stds, capsize=10, alpha=0.7, 
+                      color=['blue', 'orange'])
         ax2.set_ylabel(r'$\Delta \alpha$ [Np/m]')
-        ax2.set_title(r'Mean $\Delta \alpha$ vs VWC')
-        ax2.legend()
+        ax2.set_title(r'Mean $\pm$ Std Comparison')
         ax2.grid(True, alpha=0.3)
-    
-    plt.tight_layout()
-    _savefig(out_path)
+        
+        # Add value labels
+        for i, (bar, mean, std) in enumerate(zip(bars, means, stds)):
+            ax2.text(bar.get_x() + bar.get_width()/2., bar.get_height() + std,
+                    f'{mean:.4f}±{std:.4f}', ha='center', va='bottom', fontsize=9)
+        
+        plt.tight_layout()
+        _savefig(out_path)
+        print(f"[INFO] Saved delta_alpha comparison plot to {out_path}")
+        
+    except Exception as e:
+        print(f"[WARNING] Failed to create delta_alpha comparison plot: {e}")
+        print("[INFO] Skipping this plot and continuing...")
+        return
 
 def plot_posterior_histograms(samples_np, out_dir, max_hist_sites=30, max_vector_elements_per_site=8):
     out_dir=Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True); plotted=0

@@ -51,6 +51,7 @@ def prepare_wet_soil_data():
         .rename(columns={"distance_bin": "distance", "lambda_": "lambda", "vwc_mean": "vwc"})
     )
     
+    df['vwc'] = np.round(df['vwc']).astype(int)
     df["rssi"] = df["rssi_mean"]
     df["rssi_sem"] = df["rssi_std"] / np.sqrt(df["n"].clip(lower=1))
     df = df[df["n"] >= 2].reset_index(drop=True)

@@ -254,9 +254,10 @@ def prepare_differential_dry_data():
         df_diff[sigma_shallow_col]**2 + df_diff[sigma_deep_col]**2
     )
     
-    # Clean up column names and keep essential columns
+    # FIX: Use the actual column names after merge (with suffixes)
     essential_cols = [
-        "distance", "antenna", "power_dbm", "frequencyMHz", "lambda",
+        "distance", "antenna", "power_dbm", "frequencyMHz", 
+        "lambda_shallow",  # Changed from "lambda"
         "delta_rssi", "sigma_delta_emp"
     ]
     
@@ -266,6 +267,9 @@ def prepare_differential_dry_data():
     
     # Select and clean final columns
     df_final = df_diff[essential_cols].copy()
+    
+    # FIX: Rename lambda_shallow back to lambda for consistency
+    df_final = df_final.rename(columns={"lambda_shallow": "lambda"})
     
     print(f"[INFO] Final differential dry data: {len(df_final)} measurements")
     print(f"[INFO] Delta RSSI range: {df_final['delta_rssi'].min():.2f} to {df_final['delta_rssi'].max():.2f} dB")

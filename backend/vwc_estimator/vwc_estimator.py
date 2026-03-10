@@ -163,18 +163,8 @@ def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEF
         # Ensure VWC is fractional for model
         vwc_fractional = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
         
-        # **DEBUG: Print what goes into the model**
-        if hasattr(vwc_fractional, 'shape'):
-            print(f"[DEBUG-MODEL] VWC fractional: {vwc_fractional}")
-            print(f"[DEBUG-MODEL] k sample: {k}, p sample: {p}")
-        
         # VWC-attenuation relationship
         alpha_wet_pred = delta_alpha_vwc_model(vwc_fractional, k, p, porosity)
-        
-        # **DEBUG: Check predictions**
-        if hasattr(alpha_wet_pred, 'shape'):
-            print(f"[DEBUG-MODEL] Alpha predicted: {alpha_wet_pred}")
-            print(f"[DEBUG-MODEL] Alpha observed: {alpha_wet_obs}")
 
         # **FIX: Heteroskedastic noise - larger uncertainties for larger values**
         # Your data shows larger std for larger alpha_wet values

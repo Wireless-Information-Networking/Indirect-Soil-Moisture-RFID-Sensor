@@ -76,48 +76,47 @@ def load_alpha_wet_data(csv_path, verbose=True):
     
     return df
 
+# In prepare_vwc_tensors() function, add better debugging:
+
 def prepare_vwc_tensors(df, porosity=DEFAULT_POROSITY):
-    """
-    Convert VWC estimation data to tensors.
-    
-    Args:
-        df: DataFrame with columns vwc, alpha_wet, alpha_wet_std
-        porosity: Soil porosity φ [dimensionless]
-    
-    Returns:
-        vwc_obs: VWC observations [fraction] 
-        alpha_wet_obs: Alpha_wet observations [Np/m]
-        alpha_wet_std: Uncertainties in alpha_wet [Np/m]
-        saturation_ratio: VWC/φ [dimensionless]
-    """
+    """Convert VWC estimation data to tensors."""
     # VWC processing
     vwc_raw = df['vwc'].values
+    print(f"[DEBUG] Raw VWC from CSV: {vwc_raw}")
     
-    # Convert to fraction if given as percentage
+    # **FIX: Don't convert if already in correct range**
     if vwc_raw.max() > 1.0:
-        vwc_obs = torch.tensor(vwc_raw / 100.0, dtype=torch.float32)
-        if max(vwc_obs) > 1.0:
-            print(f"[WARNING] Max VWC after conversion: {vwc_obs.max():.3f} > 1.0")
+        # Values like 4.0, 8.0, 12.0, 16.0, 20.0 - keep as percentage, convert for model
+        vwc_obs = torch.tensor(vwc_raw, dtype=torch.float32)  # Keep original values
+        print(f"[DEBUG] VWC interpreted as percentage: {vwc_obs}")
     else:
+        # Values like 0.04, 0.08 - already fractional
         vwc_obs = torch.tensor(vwc_raw, dtype=torch.float32)
+        print(f"[DEBUG] VWC interpreted as fractional: {vwc_obs}")
     
-    # Clamp VWC to valid range
-    vwc_obs = vwc_obs.clamp(min=0.0, max=1.0)
-    
-    # Alpha_wet observations
+    # Alpha_wet observations  
     alpha_wet_obs = torch.tensor(df['alpha_wet'].values, dtype=torch.float32)
+    print(f"[DEBUG] Alpha_wet: {alpha_wet_obs}")
     
     # Alpha_wet uncertainties
     if 'alpha_wet_std' in df.columns:
         alpha_wet_std = torch.tensor(df['alpha_wet_std'].values, dtype=torch.float32).clamp_min(1e-6)
     else:
-        # Default uncertainty if not provided
-        alpha_wet_std = torch.full_like(alpha_wet_obs, 0.01)  # 0.01 Np/m default
+        alpha_wet_std = torch.full_like(alpha_wet_obs, 0.01)
         print("[WARNING] No alpha_wet_std found, using default uncertainty of 0.01 Np/m")
     
-    # Saturation ratio
-    saturation_ratio = vwc_obs / porosity
-    saturation_ratio = saturation_ratio.clamp(min=EPS, max=1.0)  # Ensure valid range
+    # **FIX: Saturation ratio calculation**
+    if vwc_obs.max() > 1.0:
+        # VWC is percentage, convert to fractional for saturation ratio
+        vwc_fractional = vwc_obs / 100.0
+    else:
+        # VWC is already fractional
+        vwc_fractional = vwc_obs
+    
+    saturation_ratio = vwc_fractional / porosity
+    saturation_ratio = saturation_ratio.clamp(min=EPS, max=1.0)
+    
+    print(f"[DEBUG] Saturation ratios: {saturation_ratio}")
     
     return vwc_obs, alpha_wet_obs, alpha_wet_std, saturation_ratio
 
@@ -153,7 +152,7 @@ def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEF
     N = len(vwc_obs)
     
     # Priors based on physical expectations
-    k = pyro.sample("k", dist.HalfNormal(torch.tensor(0.05)))  # Attenuation scale
+    k = pyro.sample("k", dist.HalfNormal(torch.tensor(0.5)))  # Attenuation scale
     
     # Curvature exponent: p ≥ 1, with prior centered at 2.0 (square-law like)
     p_unconstrained = pyro.sample("p_unconstrained", dist.Normal(torch.tensor(1.5), torch.tensor(0.5)))
@@ -163,9 +162,13 @@ def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEF
     pyro.deterministic("p", p)
 
     # FIXED: Add observation noise term to prevent overfitting
-    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.01)))
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.1)))
     
     with pyro.plate("data_plate", N):
+
+        # **FIX: Ensure VWC is fractional for model**
+        vwc_fractional = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
+        
         # VWC-attenuation relationship
         alpha_wet_pred = delta_alpha_vwc_model(vwc_obs, k, p, porosity)
 
@@ -948,26 +951,49 @@ def main():
 
 # In main(), after the posterior analysis, add VWC prediction:
 
-    # **ADD: VWC Prediction & Validation**
+# CRITICAL FIX in the VWC prediction section (around line 950):
+
+    # **FIXED: VWC Prediction & Validation**
     if verbose:
         print(f"[VWC-EST] Computing VWC predictions...")
     
-      # **CRITICAL FIX: Don't convert VWC units - they're already in percentage**
-    vwc_true_pct = vwc_obs  # Keep original values (4, 8, 12, 16, 20)
+    # **CRITICAL DEBUG: Check VWC values**
+    if verbose:
+        print(f"[DEBUG] Raw VWC from tensors: {vwc_obs}")
+        print(f"[DEBUG] VWC range: {vwc_obs.min():.3f} to {vwc_obs.max():.3f}")
     
-    # Convert to fractional for model calculations ONLY
-    vwc_obs_frac = vwc_obs / 100.0  # (0.04, 0.08, 0.12, 0.16, 0.20)
+    # **FIX: VWC units handling**
+    if vwc_obs.max() < 1.0:
+        # VWC is already fractional (0.04, 0.08, 0.12, 0.16, 0.20)
+        vwc_true_pct = vwc_obs * 100.0  # Convert to percentage (4, 8, 12, 16, 20)
+        vwc_obs_frac = vwc_obs          # Keep fractional for model
+    else:
+        # VWC is already percentage (4, 8, 12, 16, 20) - SHOULD BE THIS CASE
+        vwc_true_pct = vwc_obs          # Keep as percentage 
+        vwc_obs_frac = vwc_obs / 100.0  # Convert to fractional for model
+    
+    if verbose:
+        print(f"[DEBUG] VWC true (pct): {vwc_true_pct}")
+        print(f"[DEBUG] VWC frac for model: {vwc_obs_frac}")
     
     # SVI VWC Predictions
     with torch.no_grad():
         k_mean = k_samples_svi if torch.is_tensor(k_samples_svi) else torch.tensor(k_samples_svi)
         p_mean = p_samples_svi if torch.is_tensor(p_samples_svi) else torch.tensor(p_samples_svi)
         
+        if verbose:
+            print(f"[DEBUG] Model parameters: k={k_mean:.4f}, p={p_mean:.3f}")
+            print(f"[DEBUG] Alpha_wet obs: {alpha_wet_obs}")
+        
         # Predict VWC from observed alpha_wet (returns fractional VWC)
         vwc_pred_frac = predict_vwc_from_alpha(alpha_wet_obs, k_mean, p_mean, args.porosity)
         
-        # **FIX: Convert back to percentage for comparison**
-        vwc_pred_svi_pct = vwc_pred_frac * 100.0  # Convert 0.08 -> 8.0
+        # Convert to percentage for comparison
+        vwc_pred_svi_pct = vwc_pred_frac * 100.0
+        
+        if verbose:
+            print(f"[DEBUG] VWC pred (frac): {vwc_pred_frac}")
+            print(f"[DEBUG] VWC pred (pct): {vwc_pred_svi_pct}")
     
     # **Correct VWC Metrics**
     vwc_mae = torch.mean(torch.abs(vwc_pred_svi_pct - vwc_true_pct)).item()

@@ -874,9 +874,43 @@ def main():
         alpha_wet_mean = np.mean(alpha_wet_samples, axis=0)
         alpha_wet_std = np.std(alpha_wet_samples, axis=0)
         
-        if verbose:
-            print(f"[RESULTS] Alpha_wet estimate: {alpha_wet_mean:.4f} ± {alpha_wet_std:.4f} Np/m")
-            print(f"[RESULTS] VWC range in data: {vwc_obs.min():.1f} - {vwc_obs.max():.1f}%")
+        # **ADD: Extract and print results**
+        ppc = predictions  # For consistency with your variable naming
+        
+        # Extract alpha_wet results (VWC-level parameters)
+        if 'alpha_wet' in ppc:
+            alpha_wet_samples = ppc['alpha_wet']  # Shape: [n_samples, n_vwc_levels]
+            
+            # Calculate statistics per VWC level
+            alpha_wet_mean = alpha_wet_samples.mean(dim=0).cpu().numpy()  # [n_vwc_levels]
+            alpha_wet_std = alpha_wet_samples.std(dim=0).cpu().numpy()    # [n_vwc_levels]
+            
+            # Print results per VWC level
+            vwc_levels = [4, 8, 12, 16, 20]  # Your experimental levels
+            print(f"[RESULTS] Alpha_wet estimates per VWC level:")
+            
+            for i, (mean_val, std_val) in enumerate(zip(alpha_wet_mean, alpha_wet_std)):
+                vwc = vwc_levels[i] if i < len(vwc_levels) else f"Level_{i}"
+                print(f"  VWC {vwc:2d}%: {mean_val:.4f} ± {std_val:.4f} Np/m")
+            
+            # Overall summary
+            overall_mean = alpha_wet_mean.mean()
+            overall_std = alpha_wet_mean.std()  # Std across VWC levels
+            print(f"[RESULTS] Alpha_wet overall: {overall_mean:.4f} ± {overall_std:.4f} Np/m (mean ± spread across VWC)")
+
+        # Extract alpha_dry results (should be single value from Stage 1)
+        if 'alpha_dry' in ppc:
+            alpha_dry_samples = ppc['alpha_dry']
+            alpha_dry_mean = alpha_dry_samples.mean().item()
+            alpha_dry_std = alpha_dry_samples.std().item()
+            print(f"[RESULTS] Alpha_dry (from Stage 1): {alpha_dry_mean:.4f} ± {alpha_dry_std:.4f} Np/m")
+        
+        # Extract noise parameter
+        if 'sigma_rx' in ppc:
+            sigma_rx_samples = ppc['sigma_rx']
+            sigma_rx_mean = sigma_rx_samples.mean().item()
+            sigma_rx_std = sigma_rx_samples.std().item()
+            print(f"[RESULTS] Sigma_rx (noise): {sigma_rx_mean:.4f} ± {sigma_rx_std:.4f} dB")
         
         # MCMC Training (if not skipped)
         mcmc_metrics = None

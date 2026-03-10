@@ -495,6 +495,111 @@ def compute_comprehensive_metrics(delta_true, delta_samples, delta_mean=None, co
         'n_posterior_samples': int(delta_samples.shape[0])
     }
 
+def generate_alpha_wet_csv_from_differential(stage2_posterior_path: Path, wet_data_path: Path, 
+                                           output_csv_path: Path, verbose=True):
+    """
+    Generate alpha_wet CSV file from differential Stage 2 results.
+    This matches the format expected by vwc_estimator.py
+    """
+    if verbose:
+        print(f"[CSV-GEN] Loading Stage 2 differential posterior from: {stage2_posterior_path}")
+    
+    # Load Stage 2 posterior
+    posterior_payload = torch.load(stage2_posterior_path, map_location='cpu')
+    
+    # Load wet data to get VWC levels and measurement info
+    wet_df = pd.read_csv(wet_data_path)
+    
+    # Extract alpha_wet parameters from posterior
+    if 'posterior' not in posterior_payload:
+        raise ValueError("No posterior found in Stage 2 results")
+    
+    posterior = posterior_payload['posterior']
+    
+    # Look for alpha_wet parameter (could have different names)
+    alpha_wet_key = None
+    for key in ['alpha_wet', 'alpha_wet_mapped', 'delta_alpha_per_vwc', 'delta_alpha']:
+        if key in posterior:
+            alpha_wet_key = key
+            break
+    
+    if alpha_wet_key is None:
+        raise ValueError(f"No alpha_wet parameter found. Available keys: {list(posterior.keys())}")
+    
+    alpha_wet_data = posterior[alpha_wet_key]
+    
+    if verbose:
+        print(f"[CSV-GEN] Found alpha_wet parameter: {alpha_wet_key}")
+        print(f"[CSV-GEN] Alpha_wet shape: {alpha_wet_data.get('mean', 'N/A')}")
+    
+    # Handle different formats
+    if isinstance(alpha_wet_data, dict):
+        if 'mean' in alpha_wet_data and 'sd' in alpha_wet_data:
+            alpha_mean = alpha_wet_data['mean']
+            alpha_std = alpha_wet_data['sd']
+        else:
+            raise ValueError(f"Unexpected alpha_wet format: {alpha_wet_data.keys()}")
+    else:
+        # If it's a tensor, assume it's samples
+        alpha_mean = torch.mean(alpha_wet_data, dim=0) if alpha_wet_data.ndim > 1 else alpha_wet_data
+        alpha_std = torch.std(alpha_wet_data, dim=0) if alpha_wet_data.ndim > 1 else torch.tensor(0.1)
+    
+    # Convert to scalars if needed
+    if torch.is_tensor(alpha_mean):
+        if alpha_mean.numel() == 1:
+            alpha_mean = float(alpha_mean.item())
+        else:
+            alpha_mean = alpha_mean.detach().cpu().numpy()
+    
+    if torch.is_tensor(alpha_std):
+        if alpha_std.numel() == 1:
+            alpha_std = float(alpha_std.item())
+        else:
+            alpha_std = alpha_std.detach().cpu().numpy()
+    
+    # Get unique VWC levels from wet data
+    vwc_levels = sorted(wet_df['vwc'].unique())
+    
+    if verbose:
+        print(f"[CSV-GEN] VWC levels found: {vwc_levels}")
+        print(f"[CSV-GEN] Alpha_wet mean: {alpha_mean}")
+        print(f"[CSV-GEN] Alpha_wet std: {alpha_std}")
+    
+    # Create output DataFrame
+    if isinstance(alpha_mean, (list, np.ndarray)) and len(alpha_mean) == len(vwc_levels):
+        # We have one alpha_wet per VWC level (ideal case)
+        output_df = pd.DataFrame({
+            'vwc': vwc_levels,
+            'alpha_wet': alpha_mean,
+            'alpha_wet_std': alpha_std if isinstance(alpha_std, (list, np.ndarray)) else [alpha_std] * len(vwc_levels)
+        })
+    else:
+        # We have a single alpha_wet estimate - replicate for each VWC level
+        # This happens when the model estimates one global alpha_wet
+        if verbose:
+            print(f"[CSV-GEN] Using single alpha_wet estimate for all VWC levels")
+        
+        output_df = pd.DataFrame({
+            'vwc': vwc_levels,
+            'alpha_wet': [alpha_mean] * len(vwc_levels),
+            'alpha_wet_std': [alpha_std] * len(vwc_levels)
+        })
+    
+    # Add metadata columns (optional but helpful)
+    output_df['method'] = 'differential_regression'
+    output_df['source'] = 'stage2_differential'
+    
+    # Save CSV
+    output_csv_path.parent.mkdir(parents=True, exist_ok=True)
+    output_df.to_csv(output_csv_path, index=False)
+    
+    if verbose:
+        print(f"[CSV-GEN] Saved alpha_wet CSV to: {output_csv_path}")
+        print(f"[CSV-GEN] Generated {len(output_df)} rows")
+        print(f"[CSV-GEN] Sample data:")
+        print(output_df.head())
+    
+    return output_df
 # =================================================================================================================================== #
 # PLOTTING
 # =================================================================================================================================== #
@@ -850,7 +955,7 @@ def main():
             mapping=mapping,
             model_closure=model_closure,
             num_samples=args.posterior_samples,
-            site_names=["alpha_dry", "alpha_wet", "sigma_rx"]
+            site_names=["alpha_dry", "alpha_wet", "sigma_rx", "alpha_wet_mapped"]  # FIXED: Include alpha_wet_mapped
         )
         
         if verbose:
@@ -869,11 +974,13 @@ def main():
         # Metrics
         svi_metrics = compute_comprehensive_metrics(delta_true, delta_samples)
         
-        
-        # **ADD: Extract and print results**
-        ppc = predictions  # For consistency with your variable naming
+        # **FIXED: Extract and print results**
+        ppc = predictions
         
         # Extract alpha_wet results (VWC-level parameters)
+        alpha_wet_mean = None
+        alpha_wet_std = None
+        
         if 'alpha_wet' in ppc:
             alpha_wet_samples = ppc['alpha_wet']  # Shape: [n_samples, n_vwc_levels]
             
@@ -934,7 +1041,7 @@ def main():
             if verbose:
                 print(f"[COMPARISON] MAE - SVI: {svi_metrics['MAE']:.3f}, MCMC: {mcmc_metrics['MAE']:.3f}")
         
-        # Summary
+        # FIXED: Initialize summary dictionary properly
         run_summary = {
             "args": vars(args),
             "mapping": mapping,
@@ -942,13 +1049,16 @@ def main():
             "svi_metrics": svi_metrics,
             "mcmc_metrics": mcmc_metrics,
             "mcmc_timing": mcmc_timing,
-            "alpha_wet_results": {
+            "stage": "differential_stage2_wet"
+        }
+        
+        # Add alpha_wet results if available
+        if alpha_wet_mean is not None:
+            run_summary["alpha_wet_results"] = {
                 "mean": alpha_wet_mean.tolist() if isinstance(alpha_wet_mean, np.ndarray) else float(alpha_wet_mean),
                 "std": alpha_wet_std.tolist() if isinstance(alpha_wet_std, np.ndarray) else float(alpha_wet_std),
                 "vwc_range": [float(vwc_obs.min()), float(vwc_obs.max())]
-            },
-            "stage": "differential_stage2_wet"
-        }
+            }
         
         save_json(out_dir / "run_summary_stage2.json", run_summary)
         
@@ -976,8 +1086,7 @@ def main():
             )
             
             # Alpha_wet vs VWC scatter
-            plt.figure(figsize=(8, 6))
-            if 'alpha_wet' in ppc and len(alpha_wet_mean) > 1:
+            if 'alpha_wet' in ppc and alpha_wet_mean is not None and len(alpha_wet_mean) > 1:
                 # Get unique VWC levels and indices
                 vwc_values = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
                 unique_vwc, vwc_indices = np.unique(np.round(vwc_values * 1000) / 1000, return_inverse=True)
@@ -1004,7 +1113,37 @@ def main():
                 plt.ylabel(r'$\alpha_{wet}$ [Np/m]')
                 plt.title('Moisture-Induced Attenuation vs VWC')
                 plt.grid(True, alpha=0.3)
-            _savefig(figs_dir / "alpha_wet_vs_vwc.png")
+                _savefig(figs_dir / "alpha_wet_vs_vwc.png")
+
+        # **FIXED: Generate CSV file after Stage 2 training**
+        if verbose:
+            print(f"\n{'='*50}")
+            print("GENERATING ALPHA_WET CSV FOR VWC ESTIMATOR")
+            print("="*50)
+        
+        try:
+            # Generate the CSV file that VWC estimator expects
+            alpha_wet_csv_path = out_dir / "alpha_wet_vwc_estimates.csv"
+            
+            generate_alpha_wet_csv_from_differential(
+                stage2_posterior_path=out_dir / "posterior_differential_stage2_wet.pt",
+                wet_data_path=args.csv,  # Original wet differential data
+                output_csv_path=alpha_wet_csv_path,
+                verbose=verbose
+            )
+            
+            # FIXED: Add the path to the summary
+            run_summary["alpha_wet_csv_path"] = str(alpha_wet_csv_path)
+            
+            # FIXED: Re-save the updated summary
+            save_json(out_dir / "run_summary_stage2.json", run_summary)
+            
+        except Exception as e:
+            print(f"[WARNING] Failed to generate alpha_wet CSV: {e}")
+            if verbose:
+                import traceback
+                traceback.print_exc()
+
     
     if verbose:
         print(f"\n[OK] {args.stage.title()} training completed!")

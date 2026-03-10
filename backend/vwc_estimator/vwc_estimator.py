@@ -139,33 +139,47 @@ def delta_alpha_vwc_model(vwc_fraction, k, p, porosity=DEFAULT_POROSITY):
     saturation_ratio = (vwc_fraction / porosity).clamp(min=EPS, max=1.0)
     return k * torch.pow(saturation_ratio, p)
 
-# In model_vwc_attenuation(), change the priors:
+# Fix the model_vwc_attenuation function:
 
 def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
     """Bayesian model for VWC-attenuation relationship."""
     N = len(vwc_obs)
     
-    # **FIX: Priors adapted to your extreme data range**
-    # Your alpha_wet goes up to 4.46, so k needs to be much larger
-    k = pyro.sample("k", dist.HalfNormal(torch.tensor(5.0)))  # Increased from 0.5 to 5.0
+    # **CRITICAL FIX: Priors that match your data range**
+    # Your max alpha_wet = 4.46, so k should be in that range
+    k = pyro.sample("k", dist.LogNormal(torch.tensor(1.0), torch.tensor(1.0)))  # LogNormal for positive scale
     
-    # **FIX: Lower p to reduce exponential growth**
-    p_unconstrained = pyro.sample("p_unconstrained", dist.Normal(torch.tensor(0.5), torch.tensor(0.3)))  # Reduced
-    p = torch.nn.functional.softplus(p_unconstrained) + 1.0
+    # **FIX: Better p prior - your data shows strong nonlinearity**
+    # p should be around 0.5-2.0 to handle the sharp rise then plateau
+    p_raw = pyro.sample("p_raw", dist.Normal(torch.tensor(0.0), torch.tensor(0.5)))
+    p = 1.0 + torch.nn.functional.softplus(p_raw)  # Ensures p > 1.0
     pyro.deterministic("p", p)
 
-    # **FIX: Much larger observation noise for your data**
-    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.5)))  # Increased
+    # **FIX: Adaptive noise scaling based on data magnitude**
+    # Your uncertainties are ~0.04-0.13, so noise should be similar scale
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.2)))
     
     with pyro.plate("data_plate", N):
         # Ensure VWC is fractional for model
         vwc_fractional = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
         
+        # **DEBUG: Print what goes into the model**
+        if hasattr(vwc_fractional, 'shape'):
+            print(f"[DEBUG-MODEL] VWC fractional: {vwc_fractional}")
+            print(f"[DEBUG-MODEL] k sample: {k}, p sample: {p}")
+        
         # VWC-attenuation relationship
         alpha_wet_pred = delta_alpha_vwc_model(vwc_fractional, k, p, porosity)
+        
+        # **DEBUG: Check predictions**
+        if hasattr(alpha_wet_pred, 'shape'):
+            print(f"[DEBUG-MODEL] Alpha predicted: {alpha_wet_pred}")
+            print(f"[DEBUG-MODEL] Alpha observed: {alpha_wet_obs}")
 
-        # Combined uncertainty
-        total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2)
+        # **FIX: Heteroskedastic noise - larger uncertainties for larger values**
+        # Your data shows larger std for larger alpha_wet values
+        relative_noise = 0.05  # 5% relative uncertainty
+        total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2 + (relative_noise * alpha_wet_pred)**2)
         
         # Likelihood
         pyro.sample("alpha_wet", dist.Normal(alpha_wet_pred, total_std), obs=alpha_wet_obs)
@@ -212,7 +226,17 @@ def _build_vwc_model_unconditioned(tensors, *, porosity=DEFAULT_POROSITY):
 
 def _run_svi_phase(model_closure, guide, *, steps, lr, clip_norm=5.0, verbose=True, phase_name="phase"):
     """Run one SVI training phase."""
-    svi = SVI(model_closure, guide, ClippedAdam({"lr": lr, "clip_norm": clip_norm}), Trace_ELBO())
+
+    # **WITH ENHANCED CLIPPED OPTIMIZER:**
+    optimizer = pyro.optim.ClippedAdam({
+        "lr": lr,
+        "clip_norm": clip_norm,
+        "weight_decay": 1e-4,      # L2 regularization
+        "betas": (0.9, 0.999),     # Adam momentum
+        "eps": 1e-8                # Numerical stability
+    })
+
+    svi = SVI(model_closure, guide, optimizer, Trace_ELBO())
     
     losses = []
     for step in range(int(steps)):
@@ -235,9 +259,9 @@ def default_training_scheme(total_steps=4000):
     s3 += total_steps - (s1 + s2 + s3)  # Adjust for rounding
     
     return [
-        {"name": "warmup",     "steps": s1, "lr": 1e-2},
-        {"name": "main_fit",   "steps": s2, "lr": 5e-3},
-        {"name": "fine_tune",  "steps": s3, "lr": 2e-3},
+        {"name": "warmup",     "steps": s1, "lr": 1e-2, "clip_norm": 5.0},   # Tight clipping for exploration
+        {"name": "main_fit",   "steps": s2, "lr": 5e-3, "clip_norm": 10.0},  # Standard clipping
+        {"name": "fine_tune",  "steps": s3, "lr": 2e-3, "clip_norm": 2.0},   # Very tight for precision
     ]
 
 def fit_vwc_estimator(df, *, total_steps=4000, lr=5e-3, seed=0, porosity=DEFAULT_POROSITY,
@@ -294,10 +318,16 @@ def fit_vwc_estimator(df, *, total_steps=4000, lr=5e-3, seed=0, porosity=DEFAULT
         if verbose:
             print(f"\n[VWC-EST] Starting phase: {phase['name']} | steps={phase['steps']} | lr={phase['lr']}")
         
+        # **ADD: Get clip_norm from phase or use default**
+        clip_norm = phase.get('clip_norm', 10.0)
+        
         phase_losses = _run_svi_phase(
             model_closure, guide, 
-            steps=phase["steps"], lr=phase["lr"], 
-            verbose=verbose, phase_name=f"VWC-{phase['name']}"
+            steps=phase["steps"], 
+            lr=phase["lr"], 
+            clip_norm=clip_norm,  # **ADD THIS PARAMETER**
+            verbose=verbose, 
+            phase_name=f"VWC-{phase['name']}"
         )
         
         all_losses.extend(phase_losses)

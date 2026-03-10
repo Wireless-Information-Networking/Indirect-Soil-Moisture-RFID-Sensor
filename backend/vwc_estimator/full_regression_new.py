@@ -895,12 +895,12 @@ def export_delta_alpha_outputs(path_csv, ppc, mapping):
         return pd.DataFrame()
 
 # ------------------------------ PLOTTING HELPERS ------------------------------ #
-def _savefig(path, dpi=180):
+def _savefig(path, dpi=600):
     path=Path(path); path.parent.mkdir(parents=True, exist_ok=True); plt.tight_layout(); plt.savefig(path, dpi=dpi, bbox_inches='tight'); plt.close()
 
 def plot_training_curve(losses, out_path, phase_ranges=None, smoothing_window=100):
     if not losses: return
-    x=np.arange(1,len(losses)+1); y=np.asarray(losses,float); plt.figure(figsize=(9,4.8)); plt.plot(x,y,linewidth=1.0,alpha=0.35,label='ELBO loss (raw)')
+    x=np.arange(1,len(losses)+1); y=np.asarray(losses,float); plt.figure(figsize=(6,4)); plt.plot(x,y,linewidth=1.0,alpha=0.35,label='ELBO loss (raw)')
     w=max(1,int(smoothing_window))
     if len(y)>=w and w>1:
         ys=np.convolve(y,np.ones(w)/w,mode='valid'); xs=np.arange(w,len(y)+1); plt.plot(xs,ys,linewidth=2.0,label=f'Moving average (w={w})')
@@ -957,7 +957,7 @@ def plot_delta_alpha_vs_vwc_direct(ppc, out_path, max_points_scatter=4000):
         ls = l[idx]
         hs = h[idx]
         
-        plt.figure(figsize=(10, 6))
+        plt.figure(figsize=(6, 4))
         
         # Subsample if too many points
         if len(vs) > max_points_scatter:
@@ -977,11 +977,11 @@ def plot_delta_alpha_vs_vwc_direct(ppc, out_path, max_points_scatter=4000):
         plt.plot(vs_plot, ms_plot, linewidth=2.0, color='blue', label=r'Mean $\Delta \alpha (VWC)$')
         
         # Scatter plot of individual estimates
-        plt.scatter(vs, ms, s=20, alpha=0.6, color='red', label='Estimates', zorder=3)
+        plt.scatter(vs, ms, alpha=0.6, color='red', label='Estimates', zorder=3)
         
         plt.xlabel('VWC [fraction]' if v.max() <= 1.0 else r'VWC [\%]')
         plt.ylabel(r'$\Delta \alpha (VWC)$ [Np/m]')
-        plt.title('Moisture-Induced Attenuation vs VWC')
+        plt.title(r'Moisture-Induced Attenuation vs VWC')
         plt.legend()
         plt.grid(True, alpha=0.3)
         
@@ -1011,8 +1011,8 @@ def plot_posterior_predictive_vs_distance(ppc, out_path, color_by=None, max_poin
     n = len(D)
     ii = np.linspace(0, n-1, min(n, max_points_scatter)).astype(int)
     
-    plt.figure(figsize=(9.5, 5.6))
-    plt.scatter(D[ii], y_true[ii], s=10, alpha=0.35, label='Observed RSSI')
+    plt.figure(figsize=(6, 4))
+    plt.scatter(D[ii], y_true[ii], alpha=0.75, label='Observed RSSI')
     plt.plot(Ds, y_mean[idx], linewidth=2.0, label='Predicted RSSI (mean)')
     plt.fill_between(Ds, y_lo[idx], y_hi[idx], alpha=0.18, label=r'95\% credible interval')
     
@@ -1122,7 +1122,7 @@ def plot_delta_alpha_distribution_comparison(svi_ppc, mcmc_predictions, out_path
                 print("[DEBUG] MCMC predictions is None")
             
             # Plot only SVI results
-            plt.figure(figsize=(10, 6))
+            plt.figure(figsize=(6, 4))
             svi_flat = svi_delta_alpha.flatten()
             plt.hist(svi_flat, bins=50, alpha=0.7, label=r'SVI $\Delta \alpha$', density=True, color='blue')
             plt.xlabel(r'$\Delta \alpha$ [Np/m]')
@@ -1188,15 +1188,15 @@ def plot_posterior_histograms(samples_np, out_dir, max_hist_sites=30, max_vector
         if plotted>=max_hist_sites: break
         arr=np.asarray(vals)
         if arr.ndim==1:
-            plt.figure(figsize=(6,4)); plt.hist(arr,bins=50,alpha=0.85,density=True); plt.xlabel(site); plt.ylabel('Density'); plt.title(f'Posterior samples: {site}'); plt.grid(True,alpha=0.25); _savefig(out_dir/f'{site}.png'); plotted+=1; continue
+            plt.figure(figsize=(6,4)); plt.hist(arr,bins=50,alpha=0.85,density=True); plt.xlabel(site); plt.ylabel('Density'); plt.title(f'Posterior samples: {site}'); plt.grid(True,alpha=0.25); _savefig(out_dir/f'{site}.pdf'); plotted+=1; continue
         ns=arr.shape[0]; elem_prod=int(np.prod(arr.shape[1:])) if arr.ndim>1 else 1
         if elem_prod==1:
-            x=arr.reshape(ns); plt.figure(figsize=(6,4)); plt.hist(x,bins=50,alpha=0.85,density=True); plt.xlabel(site); plt.ylabel('Density'); plt.title(f'Posterior samples: {site}'); plt.grid(True,alpha=0.25); _savefig(out_dir/f'{site}.png'); plotted+=1; continue
+            x=arr.reshape(ns); plt.figure(figsize=(6,4)); plt.hist(x,bins=50,alpha=0.85,density=True); plt.xlabel(site); plt.ylabel('Density'); plt.title(f'Posterior samples: {site}'); plt.grid(True,alpha=0.25); _savefig(out_dir/f'{site}.pdf'); plotted+=1; continue
         k=min(max_vector_elements_per_site, elem_prod); flat=arr.reshape(ns,-1); plt.figure(figsize=(7.5,4.8))
         for j in range(k): plt.hist(flat[:,j], bins=40, alpha=0.35, density=True, label=f'{site}[{j}]')
         plt.xlabel(site); plt.ylabel('Density'); plt.title(f'Posterior samples (first {k} components): {site}');
         if k<=6: plt.legend(fontsize=8)
-        plt.grid(True,alpha=0.25); _savefig(out_dir/f'{site}.png'); plotted+=1
+        plt.grid(True,alpha=0.25); _savefig(out_dir/f'{site}.pdf'); plotted+=1
 
 def plot_posterior_summary_errorbars(samples_np, out_path):
     rows=[]
@@ -1220,7 +1220,7 @@ def plot_delta_alpha_prior_vs_posterior(guide, model_closure, ns=3000, out_path=
     
     post_samples = samples['delta_alpha_direct'].numpy().flatten()
     
-    fig, ax = plt.subplots(figsize=(8, 5))
+    fig, ax = plt.subplots(figsize=(6, 4))
     
     # Posterior
     post_kde = gaussian_kde(post_samples)
@@ -1555,18 +1555,18 @@ def main():
     # ------------------------------ PLOTS ------------------------------ #
     if not args.skip_plots:
         # 1) Training curve
-        plot_training_curve(train_info['losses'], figs_dir / 'training_curve_elbo.png', 
+        plot_training_curve(train_info['losses'], figs_dir / 'training_curve_elbo.pdf', 
                            phase_ranges=train_info.get('phase_ranges'))
         
         # 2) Direct delta-alpha vs VWC
-        plot_delta_alpha_vs_vwc_direct(svi_ppc, figs_dir / 'delta_alpha_direct_vs_vwc.png')
+        plot_delta_alpha_vs_vwc_direct(svi_ppc, figs_dir / 'delta_alpha_direct_vs_vwc.pdf')
         
         # 3) PPC RSSI vs Distance
-        plot_posterior_predictive_vs_distance(svi_ppc, figs_dir / 'posterior_predictive_rssi_vs_distance.png', 
+        plot_posterior_predictive_vs_distance(svi_ppc, figs_dir / 'posterior_predictive_rssi_vs_distance.pdf', 
                                              color_by=args.ppc_color_by)
         
         # 4) Residuals vs Distance
-        plot_residuals_vs_distance(svi_ppc, figs_dir / 'residuals_vs_distance.png')
+        plot_residuals_vs_distance(svi_ppc, figs_dir / 'residuals_vs_distance.pdf')
         
         # 5) Parameter histograms
         post_samples = sample_posterior_sites(guide, model_closure, 
@@ -1576,31 +1576,31 @@ def main():
         plot_posterior_histograms(post_samples_np, post_dir)
         
         # 6) Scalar parameter summary
-        plot_posterior_summary_errorbars(post_samples_np, figs_dir / 'posterior_summary_scalar_params.png')
+        plot_posterior_summary_errorbars(post_samples_np, figs_dir / 'posterior_summary_scalar_params.pdf')
         
         # 7) Delta-alpha prior vs posterior
         plot_delta_alpha_prior_vs_posterior(guide, model_closure, ns=3000, 
-                                           out_path=figs_dir / 'delta_alpha_prior_vs_posterior.png')
+                                           out_path=figs_dir / 'delta_alpha_prior_vs_posterior.pdf')
         
         # MCMC comparison plots
         if mcmc_results:
             # 8) Method comparison metrics
             plot_method_comparison_metrics(svi_comprehensive_metrics, mcmc_comprehensive_metrics, 
-                                          figs_dir / "method_comparison_metrics.png")
+                                          figs_dir / "method_comparison_metrics.pdf")
             
             # 9) Prediction comparison
             svi_pred_dict = {'mean': svi_ppc["y_mean"].detach().cpu().numpy()}
             mcmc_pred_dict = {'mean': mcmc_y_mean.detach().cpu().numpy()}
             plot_prediction_comparison(svi_ppc['meta']['y_true'], 
                          svi_pred_dict, mcmc_pred_dict, 
-                         figs_dir / "prediction_comparison_svi_vs_mcmc.png")
+                         figs_dir / "prediction_comparison_svi_vs_mcmc.pdf")
             
             # 10) Delta-alpha distribution comparison
             plot_delta_alpha_distribution_comparison(svi_ppc, mcmc_predictions, 
-                                                    figs_dir / "delta_alpha_distribution_comparison.png")
+                                                    figs_dir / "delta_alpha_distribution_comparison.pdf")
         
         if verbose:
-            print(f"[OK] Generated {len(list(figs_dir.glob('*.png')))} plots under: {figs_dir}")
+            print(f"[OK] Generated {len(list(figs_dir.glob('*.pdf')))} plots under: {figs_dir}")
     
     # ------------------------------ SUMMARY ------------------------------ #
     print('\n' + '=' * 132)

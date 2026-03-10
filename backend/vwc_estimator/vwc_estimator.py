@@ -548,7 +548,7 @@ def predict_vwc_from_alpha_wet(alpha_wet_values, k_samples, p_samples, porosity=
 # =================================================================================================================================== #
 # PLOTTING FUNCTIONS
 # =================================================================================================================================== #
-def _savefig(path, dpi=180):
+def _savefig(path, dpi=600):
     """Save figure with consistent formatting."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -564,7 +564,7 @@ def plot_training_curve(losses, out_path, phase_ranges=None, title_suffix="", sm
     x = np.arange(1, len(losses) + 1)
     y = np.asarray(losses, dtype=float)
     
-    plt.figure(figsize=(9, 4.8))
+    plt.figure(figsize=(6, 4))
     plt.plot(x, y, linewidth=1.0, alpha=0.4, label="ELBO loss (raw)")
     
     # Moving average
@@ -602,11 +602,11 @@ def plot_vwc_attenuation_relationship(vwc_obs, alpha_wet_obs, k_samples, p_sampl
     # Create fine VWC grid for model curves
     vwc_grid = np.linspace(0.001, min(0.4, porosity), 200)
     
-    plt.figure(figsize=(10, 6))
+    plt.figure(figsize=(6, 4))
     
     # Plot observations
     plt.scatter(vwc_obs, alpha_wet_obs, s=40, alpha=0.7, color='red', 
-               label='Observed α_wet', zorder=3, edgecolors='darkred')
+               label=r'Observed $\Delta alpha (VWC)$', zorder=3, edgecolors='darkred')
     
     # Plot model posterior uncertainty
     n_curves = min(200, len(k_samples))
@@ -626,8 +626,8 @@ def plot_vwc_attenuation_relationship(vwc_obs, alpha_wet_obs, k_samples, p_sampl
     plt.plot(vwc_grid, alpha_mean, color='blue', linewidth=3.0, 
             label=f'Model: k={k_mean:.3f}, p={p_mean:.2f}', zorder=2)
     
-    plt.xlabel('VWC [fraction]')
-    plt.ylabel('α_wet [Np/m]')
+    plt.xlabel('VWC')
+    plt.ylabel(r'$\Delta alpha (VWC)$ [Np/m]')
     plt.title(title)
     plt.legend()
     plt.grid(True, alpha=0.3)
@@ -676,7 +676,7 @@ def plot_vwc_predictions_vs_observations(vwc_obs, vwc_pred_samples, out_path):
     vwc_mean = np.mean(vwc_pred_samples, axis=0)
     vwc_std = np.std(vwc_pred_samples, axis=0)
     
-    plt.figure(figsize=(8, 8))
+    plt.figure(figsize=(6, 6))
     
     # 1:1 line
     vwc_min, vwc_max = min(vwc_obs.min(), vwc_mean.min()), max(vwc_obs.max(), vwc_mean.max())
@@ -684,7 +684,7 @@ def plot_vwc_predictions_vs_observations(vwc_obs, vwc_pred_samples, out_path):
     
     # Error bars
     plt.errorbar(vwc_obs, vwc_mean, yerr=2*vwc_std, fmt='o', capsize=4, alpha=0.7, 
-                color='blue', label='Predicted VWC ± 2σ')
+                color='blue', label=r'Predicted VWC $\pm 2\sigma$')
     
     plt.xlabel('Observed VWC [fraction]')
     plt.ylabel('Predicted VWC [fraction]')

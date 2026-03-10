@@ -498,7 +498,7 @@ def compute_comprehensive_metrics(delta_true, delta_samples, delta_mean=None, co
 # =================================================================================================================================== #
 # PLOTTING
 # =================================================================================================================================== #
-def _savefig(path, dpi=180):
+def _savefig(path, dpi=600):
     """Save figure with consistent formatting."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -514,7 +514,7 @@ def plot_training_curve(losses, out_path, phase_ranges=None, title_suffix="", sm
     x = np.arange(1, len(losses) + 1)
     y = np.asarray(losses, dtype=float)
     
-    plt.figure(figsize=(9, 4.8))
+    plt.figure(figsize=(6, 4))
     plt.plot(x, y, linewidth=1.0, alpha=0.4, label="ELBO loss (raw)")
     
     # Moving average
@@ -795,14 +795,14 @@ def main():
         if not args.skip_plots:
             plot_training_curve(
                 train_info["losses"], 
-                figs_dir / "training_curve_stage1.png", 
+                figs_dir / "training_curve_stage1.pdf", 
                 train_info.get("phase_ranges"),
                 " (Stage 1 - Dry)"
             )
             
             plot_differential_predictions(
                 delta_true, delta_samples, depth_diff,
-                figs_dir / "predictions_stage1.png", 
+                figs_dir / "predictions_stage1.pdf", 
                 " (Stage 1 - Dry)"
             )
             
@@ -811,7 +811,7 @@ def main():
                                if k in ["alpha_dry", "sigma_rx"]}
             plot_alpha_posterior(
                 posterior_samples, "Stage 1 - Dry", 
-                figs_dir / "alpha_posterior_stage1.png"
+                figs_dir / "alpha_posterior_stage1.pdf"
             )
     
     elif args.stage == "wet":
@@ -956,14 +956,14 @@ def main():
         if not args.skip_plots:
             plot_training_curve(
                 train_info["losses"], 
-                figs_dir / "training_curve_stage2.png", 
+                figs_dir / "training_curve_stage2.pdf", 
                 train_info.get("phase_ranges"),
                 " (Stage 2 - Wet)"
             )
             
             plot_differential_predictions(
                 delta_true, delta_samples, depth_diff,
-                figs_dir / "predictions_stage2.png", 
+                figs_dir / "predictions_stage2.pdf", 
                 " (Stage 2 - Wet)"
             )
             
@@ -972,7 +972,7 @@ def main():
                                if k in ["alpha_dry", "alpha_wet", "sigma_rx"]}
             plot_alpha_posterior(
                 posterior_samples, "Stage 2 - Wet", 
-                figs_dir / "alpha_posterior_stage2.png"
+                figs_dir / "alpha_posterior_stage2.pdf"
             )
             
             # Alpha_wet vs VWC scatter
@@ -986,7 +986,7 @@ def main():
                 alpha_wet_per_measurement = alpha_wet_mean[vwc_indices]  # Map VWC-level to measurements
                 
                 # Create scatter plot
-                plt.figure(figsize=(8, 6))
+                plt.figure(figsize=(6, 4))
                 plt.scatter(vwc_obs, alpha_wet_per_measurement, s=20, alpha=0.7, label='Alpha_wet estimates')
                 
                 # Add error bars for VWC levels

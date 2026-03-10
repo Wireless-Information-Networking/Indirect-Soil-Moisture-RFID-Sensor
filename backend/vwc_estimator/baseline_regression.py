@@ -1258,7 +1258,7 @@ def export_posterior_samples_npz(path, *, guide, model_closure, num_samples: int
 
 # =================================================================================================================================== #
 # -------------------------------------------------------------- PLOTTING ----------------------------------------------------------- #
-def _savefig(path: Path, dpi=180):
+def _savefig(path: Path, dpi=600):
     """
     Small helper to save figures consistently.
     """
@@ -1278,7 +1278,7 @@ def plot_training_curve(losses, out_path: Path, phase_ranges=None, smoothing_win
     x = np.arange(1, len(losses) + 1)
     y = np.asarray(losses, dtype=float)
 
-    plt.figure(figsize=(9, 4.8))
+    plt.figure(figsize=(6, 4))
     plt.plot(x, y, linewidth=1.0, alpha=0.4, label="ELBO loss (raw)")
 
     w = int(max(1, smoothing_window))
@@ -1339,22 +1339,22 @@ def plot_posterior_predictive_vs_distance(pred_dict, out_path: Path, *, max_poin
     else:
         ii = np.arange(n)
 
-    plt.figure(figsize=(9.5, 5.6))
+    plt.figure(figsize=(6, 4))
 
     # Observed data
     if color_by is not None and color_by in df_use.columns:
         c = df_use[color_by].values[ii]
-        plt.scatter(D[ii], y_true[ii], c=c, s=10, alpha=0.35, label=f"Observed RSSI (colored by {color_by})")
+        plt.scatter(D[ii], y_true[ii], c=c, alpha=0.75, label=f"Observed RSSI (colored by {color_by})")
     else:
-        plt.scatter(D[ii], y_true[ii], s=10, alpha=0.35, label="Observed RSSI")
+        plt.scatter(D[ii], y_true[ii], alpha=0.75, label="Observed RSSI")
 
     # Posterior predictive band (RSSI)
-    plt.fill_between(D_s, y_lo_s, y_hi_s, alpha=0.18, label="Posterior predictive 95% CI (RSSI)")
-    plt.plot(D_s, y_mean_s, linewidth=2.0, label="Posterior predictive mean (RSSI)")
+    plt.fill_between(D_s, y_lo_s, y_hi_s, alpha=0.18, label=r"Posterior predictive 95\% CI")
+    plt.plot(D_s, y_mean_s, linewidth=2.0, label=r"Posterior predictive mean (RSSI)")
 
     # Physics mean (noise-free latent mean) band
-    plt.fill_between(D_s, mu_lo_s, mu_hi_s, alpha=0.12, label="Posterior 95% CI (mu_dry)")
-    plt.plot(D_s, mu_mean_s, linewidth=1.6, linestyle="--", label="Posterior mean (mu_dry)")
+    plt.fill_between(D_s, mu_lo_s, mu_hi_s, alpha=0.12, label=r"Posterior 95\% CI ($\mu_{dry}$)")
+    plt.plot(D_s, mu_mean_s, linewidth=1.6, linestyle="--", label=r"Posterior mean ($\mu_{dry}$)")
 
     plt.xlabel("Distance D [m]")
     plt.ylabel("RSSI [dBm]")
@@ -1373,8 +1373,8 @@ def plot_residuals_vs_distance(pred_dict, out_path: Path):
     y_mean = pred_dict["y_mean"].detach().cpu().numpy()
     resid  = y_true - y_mean
 
-    plt.figure(figsize=(9.0, 4.8))
-    plt.scatter(D, resid, s=10, alpha=0.35)
+    plt.figure(figsize=(6, 4))
+    plt.scatter(D, resid, alpha=0.35)
     plt.axhline(0.0, linestyle="--", linewidth=1.2)
     plt.xlabel("Distance D [m]")
     plt.ylabel("Residual [dB] = RSSI_obs - RSSI_pred_mean")
@@ -1627,17 +1627,17 @@ def plot_distance_sweep_stage1(pred_dict, filter_power, filter_freq, antenna_id)
     # Sort by distance for plotting
     sort_idx = np.argsort(D)
     
-    fig, ax = plt.subplots(figsize=(10, 6))
+    fig, ax = plt.subplots(figsize=(6, 4))
     
     # Observed data
-    ax.scatter(D, y_true, s=40, alpha=0.7, edgecolors='k', linewidths=0.5, 
+    ax.scatter(D, y_true, alpha=0.75, edgecolors='k', linewidths=0.5, 
                label='Observed', zorder=3)
     
     # Posterior predictive
     ax.plot(D[sort_idx], y_mean[sort_idx], linewidth=2.5, color='blue',
             label='Posterior predictive (mean)', zorder=2)
     ax.fill_between(D[sort_idx], y_lo[sort_idx], y_hi[sort_idx], 
-                    alpha=0.3, color='blue', label='95% CI', zorder=1)
+                    alpha=0.3, color='blue', label=r'95\% CI', zorder=1)
     
     # Physics mean (mu_dry)
     ax.plot(D[sort_idx], mu_mean[sort_idx], linewidth=1.6, linestyle='--', 
@@ -2049,7 +2049,7 @@ def main():
         # 1) Training curve
         plot_training_curve(
             train_info["losses"],
-            figs_dir / "training_curve_elbo.png",
+            figs_dir / "training_curve_elbo.pdf",
             phase_ranges=train_info.get("phase_ranges", None),
             smoothing_window=100,
         )
@@ -2057,14 +2057,14 @@ def main():
         # 2) PPC RSSI vs D
         plot_posterior_predictive_vs_distance(
             ppc,
-            figs_dir / "posterior_predictive_rssi_vs_distance.png",
+            figs_dir / "posterior_predictive_rssi_vs_distance.pdf",
             color_by=args.ppc_color_by,
         )
 
         # 3) Residuals vs D
         plot_residuals_vs_distance(
             ppc,
-            figs_dir / "residuals_vs_distance.png",
+            figs_dir / "residuals_vs_distance.pdf",
         )
 
         # 4) Posterior parameter histograms
@@ -2086,14 +2086,14 @@ def main():
         # 5) Compact scalar summary
         plot_posterior_summary_errorbars(
             post_samples_for_plots_np,
-            figs_dir / "posterior_summary_scalar_params.png",
+            figs_dir / "posterior_summary_scalar_params.pdf",
         )
 
         # Additional plots matching your regression1 workflow
     
         # 1) Beta posterior
         fig_beta = plot_beta_posterior_stage1(guide, model_closure, show_prior=True)
-        _savefig(figs_dir / "beta_posterior_stage1.png")
+        _savefig(figs_dir / "beta_posterior_stage1.pdf")
         
         # 2) Prior vs posterior plots for key parameters
         # Replace the prior_configs section:
@@ -2109,29 +2109,29 @@ def main():
             try:
                 fig = plot_prior_vs_posterior_stage1(guide, model_closure, param, 
                                                     config["display_name"], config)
-                _savefig(figs_dir / f"prior_vs_posterior_{param}.png")
+                _savefig(figs_dir / f"prior_vs_posterior_{param}.pdf")
             except KeyError:
                 continue  # Skip if parameter not found
         
         # 3) Predicted vs observed
         fig_pred = plot_predicted_vs_observed_stage1(y_true, ppc["y_mean"])
-        _savefig(figs_dir / "predicted_vs_observed_stage1.png")
+        _savefig(figs_dir / "predicted_vs_observed_stage1.pdf")
         
         # 4) Distance sweep for specific conditions
         antenna_id = args.keep_only_ant or 2
         fig_sweep = plot_distance_sweep_stage1(ppc, filter_power=29.0, filter_freq=865.7, antenna_id=antenna_id)
-        _savefig(figs_dir / "distance_sweep_stage1.png")
+        _savefig(figs_dir / "distance_sweep_stage1.pdf")
         # Add after the existing plots and before the "if verbose:" line:
 
         # Method comparison plots (if MCMC was run)
         if not args.skip_mcmc:
             # Comparison metrics plot
-            fig_comp = plot_method_comparison_metrics(svi_comprehensive_metrics, mcmc_comprehensive_metrics, figs_dir / "method_comparison_metrics.png")
+            fig_comp = plot_method_comparison_metrics(svi_comprehensive_metrics, mcmc_comprehensive_metrics, figs_dir / "method_comparison_metrics.pdf")
             
             # Prediction comparison plot
             svi_pred_dict = {'mean': ppc["y_mean"].detach().cpu().numpy()}
             mcmc_pred_dict = {'mean': mcmc_y_mean.detach().cpu().numpy()}
-            fig_pred_comp = plot_prediction_comparison(y_true.detach().cpu().numpy(), svi_pred_dict, mcmc_pred_dict, figs_dir / "prediction_comparison_svi_vs_mcmc.png")
+            fig_pred_comp = plot_prediction_comparison(y_true.detach().cpu().numpy(), svi_pred_dict, mcmc_pred_dict, figs_dir / "prediction_comparison_svi_vs_mcmc.pdf")
         if verbose:
             print(f"[OK] Figures saved under: {figs_dir}")
 

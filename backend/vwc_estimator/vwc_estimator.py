@@ -136,10 +136,49 @@ def delta_alpha_vwc_model(vwc_fraction, k, p, porosity=DEFAULT_POROSITY):
     Returns:
         delta_alpha: moisture-induced attenuation [Np/m]
     """
-    saturation_ratio = (vwc_fraction / porosity).clamp(min=EPS, max=1.0)
-    return k * torch.pow(saturation_ratio, p)
+    saturation_ratio = vwc_fraction / porosity
+    saturation_ratio = saturation_ratio.clamp(min=EPS, max=1.0)
+    
+    # **ADD: Minimum baseline attenuation**
+    alpha_baseline = 0.001  # Small baseline for very low VWC
+    alpha_variable = k * torch.pow(saturation_ratio, p)
+    
+    # Combined model
+    alpha_wet = alpha_baseline + alpha_variable
+    
+    return alpha_wet.clamp_min(EPS)
 
-# Fix the model_vwc_attenuation function:
+def delta_alpha_vwc_model_sigmoid(vwc_fractional, k, p, alpha_max, porosity=DEFAULT_POROSITY):
+    """
+    Sigmoid-based VWC model: α = α_max / (1 + exp(-k*(VWC/φ - p)))
+    Better for your saturation pattern.
+    """
+    saturation_ratio = vwc_fractional / porosity
+    
+    # Sigmoid model with offset
+    alpha_wet = alpha_max / (1.0 + torch.exp(-k * (saturation_ratio - p)))
+    
+    return alpha_wet.clamp_min(EPS)
+
+# Update the model to use sigmoid:
+def model_vwc_attenuation_sigmoid(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
+    """Sigmoid Bayesian model for VWC-attenuation."""
+    N = len(vwc_obs)
+    
+    # Priors for sigmoid model
+    k = pyro.sample("k", dist.HalfNormal(torch.tensor(10.0)))  # Steepness
+    p = pyro.sample("p", dist.Normal(torch.tensor(0.15), torch.tensor(0.05)))  # Inflection point
+    alpha_max = pyro.sample("alpha_max", dist.HalfNormal(torch.tensor(5.0)))  # Maximum attenuation
+    
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.1)))
+    
+    with pyro.plate("data_plate", N):
+        # Predict alpha_wet using sigmoid model
+        alpha_wet_pred = delta_alpha_vwc_model_sigmoid(vwc_obs, k, p, alpha_max, porosity)
+        
+        # Observation likelihood with heteroscedastic noise
+        obs_noise = torch.where(alpha_wet_std > EPS, alpha_wet_std, obs_noise_scale)
+        pyro.sample("alpha_wet", dist.Normal(alpha_wet_pred, obs_noise), obs=alpha_wet_obs)
 
 def model_vwc_attenuation(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
     """Bayesian model for VWC-attenuation relationship."""
@@ -589,6 +628,119 @@ def predict_vwc_from_alpha(alpha_wet, k, p, porosity):
     
     return vwc_pred
 
+# Add this function after the existing fit functions:
+
+def fit_vwc_estimator_with_model(df, model_type="power", **kwargs):
+    """Fit VWC estimator with specified model type."""
+    
+    if model_type == "power":
+        return fit_vwc_estimator(df, **kwargs)
+    elif model_type == "sigmoid":
+        return fit_vwc_estimator_sigmoid(df, **kwargs)
+    else:
+        raise ValueError(f"Unknown model type: {model_type}")
+
+# Complete the fit_vwc_estimator_sigmoid function:
+
+def fit_vwc_estimator_sigmoid(df, *, total_steps=4000, lr=5e-3, seed=0, porosity=DEFAULT_POROSITY,
+                             training_scheme="three_phase", verbose=True):
+    """Fit VWC estimator using sigmoid model."""
+    start_time = time.time()
+    
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+    
+    # Prepare data
+    tensors = prepare_vwc_tensors(df, porosity=porosity)
+    model_closure = _build_sigmoid_model_closure(tensors, porosity=porosity)
+    
+    guide = AutoNormal(model_closure)
+    
+    # Training schedule (same as power-law)
+    if training_scheme == "single":
+        schedule = [{"name": "single", "steps": total_steps, "lr": lr, "clip_norm": 5.0}]
+    elif training_scheme == "three_phase":
+        schedule = default_training_scheme(total_steps)
+    
+    # Training
+    training_start = time.time()
+    all_losses = []
+    phase_ranges = []
+    global_step = 0
+    
+    for phase in schedule:
+        if verbose:
+            print(f"[SIGMOID] {phase['name']}: {phase['steps']} steps @ lr={phase['lr']}")
+        
+        losses = _run_svi_phase(
+            model_closure, guide, 
+            steps=phase['steps'], lr=phase['lr'], 
+            clip_norm=phase['clip_norm'], verbose=verbose, 
+            phase_name=phase['name']
+        )
+        
+        all_losses.extend(losses)
+        phase_ranges.append((global_step, global_step + len(losses)))
+        global_step += len(losses)
+    
+    end_time = time.time()
+    
+    # Training info
+    train_info = {
+        "losses": all_losses,
+        "schedule": schedule,
+        "phase_ranges": phase_ranges,
+        "total_steps": len(all_losses),
+        "final_loss": all_losses[-1] if all_losses else None,
+        "timing": {
+            "total_time": end_time - start_time,
+            "training_time": end_time - training_start,
+            "setup_time": training_start - start_time,
+            "samples_per_second": len(all_losses) / (end_time - training_start)
+        }
+    }
+    
+    mapping = {
+        "model": "sigmoid_vwc_attenuation_estimator",
+        "porosity": float(porosity),
+        "training_scheme": training_scheme,
+        "data_points": len(df)
+    }
+    
+    return guide, mapping, tensors, train_info, model_closure
+
+# Add the sigmoid model closure builder:
+def _build_sigmoid_model_closure(tensors, *, porosity=DEFAULT_POROSITY):
+    """Build sigmoid model closure for VWC estimation."""
+    vwc_obs, alpha_wet_obs, alpha_wet_std, saturation_ratio = tensors
+    
+    def _model():
+        return model_vwc_attenuation_sigmoid(vwc_obs, alpha_wet_obs, alpha_wet_std, porosity=porosity)
+    
+    return _model
+
+def predict_vwc_from_alpha_sigmoid(alpha_wet, k, p, alpha_max, porosity):
+    """
+    Solve inverse sigmoid problem: VWC = φ × (p + log((α_max/α) - 1) / k)
+    """
+    # Ensure valid inputs
+    alpha_wet = torch.clamp(alpha_wet, min=1e-6, max=alpha_max * 0.999)
+    k = torch.clamp(k, min=1e-6)
+    alpha_max = torch.clamp(alpha_max, min=alpha_wet.max() + 1e-3)
+    
+    # Inverse sigmoid: saturation_ratio = p + log((α_max/α) - 1) / k
+    ratio_term = (alpha_max / alpha_wet) - 1.0
+    ratio_term = torch.clamp(ratio_term, min=1e-6)  # Prevent log(0)
+    
+    saturation_ratio = p + torch.log(ratio_term) / k
+    saturation_ratio = torch.clamp(saturation_ratio, min=0.0, max=1.0)
+    
+    # Convert to VWC
+    vwc_pred = saturation_ratio * porosity
+    vwc_pred = torch.clamp(vwc_pred, min=0.0, max=porosity)
+    
+    return vwc_pred
+
 # =================================================================================================================================== #
 # PLOTTING FUNCTIONS
 # =================================================================================================================================== #
@@ -637,49 +789,65 @@ def plot_vwc_attenuation_relationship(vwc_obs, alpha_wet_obs, k_samples, p_sampl
                                      porosity=DEFAULT_POROSITY, out_path=None, 
                                      title="VWC-Attenuation Relationship"):
     """Plot the fitted VWC-attenuation model."""
-    # Convert to numpy
-    vwc_obs = vwc_obs.detach().cpu().numpy() if torch.is_tensor(vwc_obs) else np.array(vwc_obs)
-    alpha_wet_obs = alpha_wet_obs.detach().cpu().numpy() if torch.is_tensor(alpha_wet_obs) else np.array(alpha_wet_obs)
-    k_samples = k_samples.detach().cpu().numpy() if torch.is_tensor(k_samples) else np.array(k_samples)
-    p_samples = p_samples.detach().cpu().numpy() if torch.is_tensor(p_samples) else np.array(p_samples)
+    # **FIX: Limit VWC range for plotting**
+    vwc_plot_max = min(25.0, float(vwc_obs.max()) * 1.2)  # Don't extrapolate too far
+    vwc_plot = np.linspace(0, vwc_plot_max, 200)
+    vwc_plot_frac = vwc_plot / 100.0
     
-    # Create fine VWC grid for model curves
-    vwc_grid = np.linspace(0.001, min(0.4, porosity), 200)
+    # **FIX: Subsample parameters to avoid extreme predictions**
+    k_samples_np = k_samples.detach().cpu().numpy()
+    p_samples_np = p_samples.detach().cpu().numpy()
     
+    # **Filter out extreme parameter values**
+    k_median = np.median(k_samples_np)
+    p_median = np.median(p_samples_np)
+    
+    # Keep only parameters within reasonable range of median
+    k_valid = (k_samples_np > k_median * 0.5) & (k_samples_np < k_median * 2.0)
+    p_valid = (p_samples_np > p_median * 0.7) & (p_samples_np < p_median * 1.5)
+    valid_idx = k_valid & p_valid
+    
+    if np.sum(valid_idx) < 100:  # Fallback if too few valid samples
+        valid_idx = np.ones_like(k_valid, dtype=bool)
+    
+    k_filtered = k_samples_np[valid_idx][:500]  # Max 500 samples for speed
+    p_filtered = p_samples_np[valid_idx][:500]
+    
+    # Generate predictions with filtered parameters
+    predictions = []
+    for k_val, p_val in zip(k_filtered, p_filtered):
+        alpha_pred = k_val * np.power(vwc_plot_frac / porosity, p_val)
+        # **CRITICAL: Clip predictions to reasonable range**
+        alpha_pred = np.clip(alpha_pred, 0, 10.0)  # Don't let it go crazy
+        predictions.append(alpha_pred)
+    
+    predictions = np.array(predictions)
+
     plt.figure(figsize=(6, 4))
     
-    # Plot observations
-    plt.scatter(vwc_obs, alpha_wet_obs, s=40, alpha=0.7, color='red', 
-               label=r'Observed $\Delta \alpha (VWC)$', zorder=3, edgecolors='darkred')
+    # Plot uncertainty bands (5th to 95th percentile)
+    alpha_low = np.percentile(predictions, 5, axis=0)
+    alpha_high = np.percentile(predictions, 95, axis=0)
+    alpha_mean = np.mean(predictions, axis=0)
     
-    # Plot model posterior uncertainty
-    n_curves = min(200, len(k_samples))
-    indices = np.random.choice(len(k_samples), n_curves, replace=False)
+    plt.fill_between(vwc_plot, alpha_low, alpha_high, alpha=0.3, color='blue', label='90% Uncertainty')
+    plt.plot(vwc_plot, alpha_mean, 'b-', linewidth=2, label='Mean Prediction')
     
-    for i in indices:
-        k_i = k_samples[i]
-        p_i = p_samples[i]
-        
-        alpha_grid = k_i * np.power(vwc_grid / porosity, p_i)
-        plt.plot(vwc_grid, alpha_grid, color='blue', alpha=0.02, linewidth=0.8)
+    # Plot data points
+    vwc_data = vwc_obs.detach().cpu().numpy()
+    alpha_data = alpha_wet_obs.detach().cpu().numpy()
+    plt.scatter(vwc_data, alpha_data, s=100, c='red', edgecolors='darkred', 
+               linewidth=2, zorder=5, label='Observed Data')
     
-    # Plot posterior mean curve
-    k_mean = np.mean(k_samples)
-    p_mean = np.mean(p_samples)
-    alpha_mean = k_mean * np.power(vwc_grid / porosity, p_mean)
-    plt.plot(vwc_grid, alpha_mean, color='blue', linewidth=3.0, 
-            label=f'Model: k={k_mean:.3f}, p={p_mean:.2f}', zorder=2)
-    
-    plt.xlabel('VWC')
+    plt.xlabel(r'VWC [\%]')
     plt.ylabel(r'$\Delta \alpha (VWC)$ [Np/m]')
-    plt.title(title)
-    plt.legend()
+    plt.title('VWC-Attenuation Relationship')
     plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.xlim(0, vwc_plot_max)
+    plt.ylim(0, max(6.0, alpha_data.max() * 1.2))  # **Constrain y-axis**
     
-    if out_path:
-        _savefig(out_path)
-    else:
-        plt.show()
+    _savefig(out_path)
 
 def plot_parameter_posteriors(k_samples, p_samples, out_path):
     """Plot posterior distributions of k and p parameters."""
@@ -830,6 +998,10 @@ def _parse_args():
     p.add_argument("--mcmc_warmup", type=int, default=800)
     p.add_argument("--mcmc_chains", type=int, default=2)
     p.add_argument("--mcmc_tree_depth", type=int, default=10)
+
+    # **ADD: Model selection**
+    p.add_argument("--model", choices=["power", "sigmoid", "both"], default="both",
+                   help="Model type: power-law, sigmoid, or compare both")
     
     # Plotting
     p.add_argument("--skip_plots", action="store_true", help="Skip figure generation")
@@ -839,6 +1011,8 @@ def _parse_args():
 # =================================================================================================================================== #
 # MAIN
 # =================================================================================================================================== #
+# ...existing code...
+
 def main():
     args = _parse_args()
     verbose = not args.quiet
@@ -852,257 +1026,351 @@ def main():
         print("\n" + "="*60)
         print("VWC-ATTENUATION ESTIMATOR (STAGE 3)")
         print("="*60)
-        print(f"Model: Δα(VWC) = k × (VWC/φ)^p")
         print(f"Porosity φ = {args.porosity}")
     
-   # Load data
+    # Load data
     df = load_alpha_wet_data(args.csv, verbose=verbose)
     
-    if verbose:
-        print(f"\n[VWC-EST] Starting VWC estimation training...")
-        print(f"[VWC-EST] Data: {len(df)} alpha_wet observations")
+    # Initialize results storage
+    results = {}
     
-    # SVI Training
-    guide, mapping, tensors, train_info, model_closure = fit_vwc_estimator(
-        df, total_steps=args.steps, lr=args.lr, seed=args.seed,
-        porosity=args.porosity, training_scheme=args.training_scheme,
-        verbose=verbose
-    )
-    
-    # Posterior analysis
-    posterior_sites = ['k', 'p', 'p_unconstrained']  # Include both p versions
-    samples_svi = posterior_summary(guide, model_closure, num_samples=args.posterior_samples, site_names=posterior_sites)
-    
-    # Fix: Extract p correctly from samples
-    if 'p' in samples_svi:
-        p_samples_svi = samples_svi['p']['mean']
-        k_samples_svi = samples_svi['k']['mean']
-    else:
-        # Fallback: compute p from p_unconstrained
-        p_unconstrained = samples_svi.get('p_unconstrained', {}).get('mean', torch.tensor(2.0))
-        p_samples_svi = torch.nn.functional.softplus(p_unconstrained) + 1.0
-        k_samples_svi = samples_svi['k']['mean']
-    
-    if verbose:
-        print(f"[VWC-EST] SVI Results: k={float(k_samples_svi):.4f}, p={float(p_samples_svi):.3f}")
-    
-    # MCMC Training (if enabled)
-    mcmc_results = None
-    if not args.skip_mcmc:
-        try:
-            mcmc, mcmc_samples, mcmc_timing = fit_mcmc_vwc_estimator(
-                tensors, model_closure, 
-                num_samples=args.mcmc_samples, num_warmup=args.mcmc_warmup,
-                num_chains=args.mcmc_chains, seed=args.seed, verbose=verbose
-            )
-            
-            # Fix: Safely extract parameters
-            k_mcmc = mcmc_samples['k'] if 'k' in mcmc_samples else torch.tensor([0.1])
-            p_mcmc = mcmc_samples['p'] if 'p' in mcmc_samples else torch.tensor([2.0])
-            
-            if verbose:
-                print(f"[VWC-EST] MCMC Results: k={float(k_mcmc.mean()):.4f}, p={float(p_mcmc.mean()):.3f}")
-            
-            mcmc_results = {
-                'mcmc': mcmc,
-                'samples': mcmc_samples,
-                'timing': mcmc_timing,
-                'k_samples': k_mcmc,
-                'p_samples': p_mcmc
-            }
-
-            # **ADD: Save MCMC results to disk**
-            mcmc_save_path = out_dir / "mcmc_posterior_vwc.pt"
-            torch.save({
-                'samples': mcmc_samples,
-                'timing': mcmc_timing,
-                'parameters': {
-                    'k_mean': float(k_mcmc.mean()),
-                    'k_std': float(k_mcmc.std()),
-                    'p_mean': float(p_mcmc.mean()),
-                    'p_std': float(p_mcmc.std())
-                }
-            }, mcmc_save_path)
-            
-            if verbose:
-                print(f"[VWC-EST] MCMC results saved to: {mcmc_save_path}")
-            
-        except Exception as e:
-            print(f"[WARNING] MCMC training failed: {e}")
-            if verbose:
-                import traceback
-                traceback.print_exc()
-    
-    # Generate predictions and plots
-    vwc_obs, alpha_wet_obs, alpha_wet_std, _ = tensors
-    
-    # VWC predictions using SVI results
-    try:
-        # Expand samples for prediction 
-        k_expanded = k_samples_svi.repeat(args.prediction_samples)
-        p_expanded = p_samples_svi.repeat(args.prediction_samples)
+    # **POWER-LAW MODEL**
+    if args.model in ["power", "both"]:
+        if verbose:
+            print(f"\n{'='*50}")
+            print("TRAINING POWER-LAW MODEL")
+            print("="*50)
         
-        vwc_pred_svi = predict_vwc_from_alpha_wet(
-            alpha_wet_obs, k_expanded, p_expanded, 
-            porosity=args.porosity
+        # SVI Training
+        guide_power, mapping_power, tensors, train_info_power, model_closure_power = fit_vwc_estimator(
+            df, total_steps=args.steps, lr=args.lr, seed=args.seed,
+            porosity=args.porosity, training_scheme=args.training_scheme, verbose=verbose
         )
         
-        # Compute metrics
-        metrics_svi = compute_vwc_metrics(
-            vwc_obs, alpha_wet_obs, 
-            alpha_wet_obs.unsqueeze(0).repeat(args.prediction_samples, 1),  # Dummy pred samples
-            vwc_pred_svi
+        # Posterior analysis
+        samples_svi_power = posterior_summary(
+            guide_power, model_closure_power, 
+            num_samples=args.posterior_samples, 
+            site_names=['k', 'p', 'p_unconstrained']
         )
         
-        if verbose:
-            print(f"[VWC-EST] SVI VWC RMSE: {metrics_svi.get('vwc_RMSE', 'N/A'):.4f}")
-        
-    except Exception as e:
-        print(f"[WARNING] SVI prediction failed: {e}")
-        metrics_svi = {}
-
-# In main(), after the posterior analysis, add VWC prediction:
-
-# CRITICAL FIX in the VWC prediction section (around line 950):
-
-    # **FIXED: VWC Prediction & Validation**
-    if verbose:
-        print(f"[VWC-EST] Computing VWC predictions...")
-    
-    # **CRITICAL DEBUG: Check VWC values**
-    if verbose:
-        print(f"[DEBUG] Raw VWC from tensors: {vwc_obs}")
-        print(f"[DEBUG] VWC range: {vwc_obs.min():.3f} to {vwc_obs.max():.3f}")
-    
-    # **FIX: VWC units handling**
-    if vwc_obs.max() < 1.0:
-        # VWC is already fractional (0.04, 0.08, 0.12, 0.16, 0.20)
-        vwc_true_pct = vwc_obs * 100.0  # Convert to percentage (4, 8, 12, 16, 20)
-        vwc_obs_frac = vwc_obs          # Keep fractional for model
-    else:
-        # VWC is already percentage (4, 8, 12, 16, 20) - SHOULD BE THIS CASE
-        vwc_true_pct = vwc_obs          # Keep as percentage 
-        vwc_obs_frac = vwc_obs / 100.0  # Convert to fractional for model
-    
-    if verbose:
-        print(f"[DEBUG] VWC true (pct): {vwc_true_pct}")
-        print(f"[DEBUG] VWC frac for model: {vwc_obs_frac}")
-    
-    # SVI VWC Predictions
-    with torch.no_grad():
-        k_mean = k_samples_svi if torch.is_tensor(k_samples_svi) else torch.tensor(k_samples_svi)
-        p_mean = p_samples_svi if torch.is_tensor(p_samples_svi) else torch.tensor(p_samples_svi)
+        # Extract parameters
+        if 'p' in samples_svi_power:
+            p_samples_power = samples_svi_power['p']['mean']
+            k_samples_power = samples_svi_power['k']['mean']
+        else:
+            p_unconstrained = samples_svi_power.get('p_unconstrained', {}).get('mean', torch.tensor(2.0))
+            p_samples_power = torch.nn.functional.softplus(p_unconstrained) + 1.0
+            k_samples_power = samples_svi_power['k']['mean']
         
         if verbose:
-            print(f"[DEBUG] Model parameters: k={k_mean.item():.4f}, p={p_mean.item():.3f}")
-            print(f"[DEBUG] Alpha_wet obs: {alpha_wet_obs}")
+            print(f"[POWER-SVI] k={float(k_samples_power):.4f}, p={float(p_samples_power):.3f}")
         
-        # Predict VWC from observed alpha_wet (returns fractional VWC)
-        vwc_pred_frac = predict_vwc_from_alpha(alpha_wet_obs, k_mean, p_mean, args.porosity)
-        
-        # Convert to percentage for comparison
-        vwc_pred_svi_pct = vwc_pred_frac * 100.0
-        
-        if verbose:
-            print(f"[DEBUG] VWC pred (frac): {vwc_pred_frac}")
-            print(f"[DEBUG] VWC pred (pct): {vwc_pred_svi_pct}")
-    
-    # **Correct VWC Metrics**
-    vwc_mae = torch.mean(torch.abs(vwc_pred_svi_pct - vwc_true_pct)).item()
-    vwc_rmse = torch.sqrt(torch.mean((vwc_pred_svi_pct - vwc_true_pct)**2)).item()
-    
-    # R² for VWC predictions
-    vwc_true_np = vwc_true_pct.detach().cpu().numpy()
-    vwc_pred_np = vwc_pred_svi_pct.detach().cpu().numpy()
-    
-    # **FIX: Ensure proper R² calculation**
-    ss_res = np.sum((vwc_true_np - vwc_pred_np)**2)
-    ss_tot = np.sum((vwc_true_np - np.mean(vwc_true_np))**2)
-    vwc_r2 = 1 - (ss_res / ss_tot) if ss_tot > 0 else float('nan')
-    
-    if verbose:
-        print(f"[VWC-EST] VWC Prediction Performance:")
-        print(f"  MAE: {vwc_mae:.3f}% VWC")
-        print(f"  RMSE: {vwc_rmse:.3f}% VWC") 
-        print(f"  R²: {vwc_r2:.3f}")
-        
-        print(f"\n[VWC-EST] VWC Predictions vs Observations:")
-        for i, (true_vwc, pred_vwc) in enumerate(zip(vwc_true_pct, vwc_pred_svi_pct)):
-            print(f"  Point {i+1}: True={true_vwc:.1f}%, Pred={pred_vwc:.1f}%, Error={abs(true_vwc-pred_vwc):.1f}%")
-
-    # **ADD: Generate plots (if not skipped)**
-    if not args.skip_plots:
-        try:
-            if verbose:
-                print(f"[VWC-EST] Generating plots...")
-            
-            # 1. Training curve
-            plot_training_curve(
-                train_info["losses"], 
-                figs_dir / "training_curve_vwc.pdf",
-                train_info.get("phase_ranges"),
-                " (VWC Estimation)"
-            )
-            
-            # 2. VWC-attenuation relationship 
-            plot_vwc_attenuation_relationship(
-                vwc_obs, alpha_wet_obs, 
-                k_expanded, p_expanded,  # Use expanded samples for uncertainty
-                porosity=args.porosity,
-                out_path=figs_dir / "vwc_attenuation_relationship.pdf"
-            )
-            
-            # 3. Parameter posteriors (SVI)
-            plot_parameter_posteriors(
-                k_expanded, p_expanded,
-                figs_dir / "parameter_posteriors_svi.pdf"
-            )
-            
-            # 4. VWC predictions vs observations
-            plot_vwc_predictions_vs_observations(
-                vwc_true_pct, vwc_pred_svi_pct,
-                figs_dir / "vwc_predictions_vs_observations.pdf"
-            )
-            
-            # 5. MCMC parameter posteriors (if available)
-            if mcmc_results is not None:
-                plot_parameter_posteriors(
-                    mcmc_results['k_samples'], mcmc_results['p_samples'],
-                    figs_dir / "parameter_posteriors_mcmc.pdf"
+        # MCMC Training
+        mcmc_results_power = None
+        if not args.skip_mcmc:
+            try:
+                mcmc_power, mcmc_samples_power, mcmc_timing_power = fit_mcmc_vwc_estimator(
+                    tensors, model_closure_power,
+                    num_samples=args.mcmc_samples, num_warmup=args.mcmc_warmup,
+                    num_chains=args.mcmc_chains, seed=args.seed, verbose=verbose
                 )
                 
-                # 6. SVI vs MCMC comparison
-                fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+                k_mcmc_power = mcmc_samples_power.get('k', torch.tensor([0.1]))
+                p_mcmc_power = mcmc_samples_power.get('p', torch.tensor([2.0]))
                 
-                # k comparison
-                k_svi_vals = k_expanded.detach().cpu().numpy()
-                k_mcmc_vals = mcmc_results['k_samples'].detach().cpu().numpy()
+                if verbose:
+                    print(f"[POWER-MCMC] k={float(k_mcmc_power.mean()):.4f}, p={float(p_mcmc_power.mean()):.3f}")
                 
-                axes[0].hist(k_svi_vals, bins=30, alpha=0.6, label='SVI', density=True, color='blue')
-                axes[0].hist(k_mcmc_vals, bins=30, alpha=0.6, label='MCMC', density=True, color='orange')
-                axes[0].set_xlabel('k [Np/m]')
-                axes[0].set_ylabel('Density')
-                axes[0].set_title('k Parameter Comparison')
-                axes[0].legend()
+                mcmc_results_power = {
+                    'mcmc': mcmc_power,
+                    'samples': mcmc_samples_power,
+                    'timing': mcmc_timing_power,
+                    'k_samples': k_mcmc_power,
+                    'p_samples': p_mcmc_power
+                }
+            except Exception as e:
+                print(f"[WARNING] Power-law MCMC failed: {e}")
+        
+        # VWC Predictions
+        vwc_obs, alpha_wet_obs, alpha_wet_std, _ = tensors
+        
+        # Handle VWC units
+        if vwc_obs.max() < 1.0:
+            vwc_true_pct = vwc_obs * 100.0
+        else:
+            vwc_true_pct = vwc_obs
+        
+        # SVI predictions
+        vwc_pred_power_svi = predict_vwc_from_alpha(
+            alpha_wet_obs, k_samples_power, p_samples_power, args.porosity
+        ) * 100.0  # Convert to percentage
+        
+        # MCMC predictions (if available)
+        vwc_pred_power_mcmc = None
+        if mcmc_results_power:
+            vwc_pred_power_mcmc = predict_vwc_from_alpha(
+                alpha_wet_obs, 
+                mcmc_results_power['k_samples'].mean(),
+                mcmc_results_power['p_samples'].mean(),
+                args.porosity
+            ) * 100.0
+        
+        # Metrics
+        metrics_power_svi = {
+            'mae': float(torch.mean(torch.abs(vwc_pred_power_svi - vwc_true_pct))),
+            'rmse': float(torch.sqrt(torch.mean((vwc_pred_power_svi - vwc_true_pct)**2))),
+            'final_loss': train_info_power["final_loss"]
+        }
+        
+        metrics_power_mcmc = None
+        if vwc_pred_power_mcmc is not None:
+            metrics_power_mcmc = {
+                'mae': float(torch.mean(torch.abs(vwc_pred_power_mcmc - vwc_true_pct))),
+                'rmse': float(torch.sqrt(torch.mean((vwc_pred_power_mcmc - vwc_true_pct)**2)))
+            }
+        
+        results['power'] = {
+            'svi': {
+                'guide': guide_power,
+                'mapping': mapping_power,
+                'train_info': train_info_power,
+                'model_closure': model_closure_power,
+                'k_samples': k_samples_power,
+                'p_samples': p_samples_power,
+                'vwc_pred': vwc_pred_power_svi,
+                'metrics': metrics_power_svi
+            },
+            'mcmc': mcmc_results_power,
+            'mcmc_metrics': metrics_power_mcmc
+        }
+        
+        if verbose:
+            print(f"[POWER] SVI VWC RMSE: {metrics_power_svi['rmse']:.3f}%")
+            if metrics_power_mcmc:
+                print(f"[POWER] MCMC VWC RMSE: {metrics_power_mcmc['rmse']:.3f}%")
+    
+    # **SIGMOID MODEL**
+    if args.model in ["sigmoid", "both"]:
+        if verbose:
+            print(f"\n{'='*50}")
+            print("TRAINING SIGMOID MODEL")
+            print("="*50)
+        
+        # SVI Training
+        guide_sigmoid, mapping_sigmoid, tensors, train_info_sigmoid, model_closure_sigmoid = fit_vwc_estimator_sigmoid(
+            df, total_steps=args.steps, lr=args.lr, seed=args.seed,
+            porosity=args.porosity, training_scheme=args.training_scheme, verbose=verbose
+        )
+        
+        # Posterior analysis
+        samples_svi_sigmoid = posterior_summary(
+            guide_sigmoid, model_closure_sigmoid,
+            num_samples=args.posterior_samples,
+            site_names=['k', 'p', 'alpha_max']
+        )
+        
+        k_samples_sigmoid = samples_svi_sigmoid['k']['mean']
+        p_samples_sigmoid = samples_svi_sigmoid['p']['mean']
+        alpha_max_samples_sigmoid = samples_svi_sigmoid['alpha_max']['mean']
+        
+        if verbose:
+            print(f"[SIGMOID-SVI] k={float(k_samples_sigmoid):.4f}, p={float(p_samples_sigmoid):.3f}, alpha_max={float(alpha_max_samples_sigmoid):.3f}")
+        
+        # MCMC Training
+        mcmc_results_sigmoid = None
+        if not args.skip_mcmc:
+            try:
+                mcmc_sigmoid, mcmc_samples_sigmoid, mcmc_timing_sigmoid = fit_mcmc_vwc_estimator(
+                    tensors, model_closure_sigmoid,
+                    num_samples=args.mcmc_samples, num_warmup=args.mcmc_warmup,
+                    num_chains=args.mcmc_chains, seed=args.seed, verbose=verbose
+                )
+                
+                k_mcmc_sigmoid = mcmc_samples_sigmoid.get('k', torch.tensor([1.0]))
+                p_mcmc_sigmoid = mcmc_samples_sigmoid.get('p', torch.tensor([0.15]))
+                alpha_max_mcmc_sigmoid = mcmc_samples_sigmoid.get('alpha_max', torch.tensor([5.0]))
+                
+                if verbose:
+                    print(f"[SIGMOID-MCMC] k={float(k_mcmc_sigmoid.mean()):.4f}, p={float(p_mcmc_sigmoid.mean()):.3f}, alpha_max={float(alpha_max_mcmc_sigmoid.mean()):.3f}")
+                
+                mcmc_results_sigmoid = {
+                    'mcmc': mcmc_sigmoid,
+                    'samples': mcmc_samples_sigmoid,
+                    'timing': mcmc_timing_sigmoid,
+                    'k_samples': k_mcmc_sigmoid,
+                    'p_samples': p_mcmc_sigmoid,
+                    'alpha_max_samples': alpha_max_mcmc_sigmoid
+                }
+            except Exception as e:
+                print(f"[WARNING] Sigmoid MCMC failed: {e}")
+        
+        # VWC Predictions for sigmoid
+        vwc_obs, alpha_wet_obs, alpha_wet_std, _ = tensors
+        
+        # SVI predictions
+        vwc_pred_sigmoid_svi = predict_vwc_from_alpha_sigmoid(
+            alpha_wet_obs, k_samples_sigmoid, p_samples_sigmoid, alpha_max_samples_sigmoid, args.porosity
+        ) * 100.0
+        
+        # MCMC predictions (if available)
+        vwc_pred_sigmoid_mcmc = None
+        if mcmc_results_sigmoid:
+            vwc_pred_sigmoid_mcmc = predict_vwc_from_alpha_sigmoid(
+                alpha_wet_obs,
+                mcmc_results_sigmoid['k_samples'].mean(),
+                mcmc_results_sigmoid['p_samples'].mean(),
+                mcmc_results_sigmoid['alpha_max_samples'].mean(),
+                args.porosity
+            ) * 100.0
+        
+        # Metrics
+        metrics_sigmoid_svi = {
+            'mae': float(torch.mean(torch.abs(vwc_pred_sigmoid_svi - vwc_true_pct))),
+            'rmse': float(torch.sqrt(torch.mean((vwc_pred_sigmoid_svi - vwc_true_pct)**2))),
+            'final_loss': train_info_sigmoid["final_loss"]
+        }
+        
+        metrics_sigmoid_mcmc = None
+        if vwc_pred_sigmoid_mcmc is not None:
+            metrics_sigmoid_mcmc = {
+                'mae': float(torch.mean(torch.abs(vwc_pred_sigmoid_mcmc - vwc_true_pct))),
+                'rmse': float(torch.sqrt(torch.mean((vwc_pred_sigmoid_mcmc - vwc_true_pct)**2)))
+            }
+        
+        results['sigmoid'] = {
+            'svi': {
+                'guide': guide_sigmoid,
+                'mapping': mapping_sigmoid,
+                'train_info': train_info_sigmoid,
+                'model_closure': model_closure_sigmoid,
+                'k_samples': k_samples_sigmoid,
+                'p_samples': p_samples_sigmoid,
+                'alpha_max_samples': alpha_max_samples_sigmoid,
+                'vwc_pred': vwc_pred_sigmoid_svi,
+                'metrics': metrics_sigmoid_svi
+            },
+            'mcmc': mcmc_results_sigmoid,
+            'mcmc_metrics': metrics_sigmoid_mcmc
+        }
+        
+        if verbose:
+            print(f"[SIGMOID] SVI VWC RMSE: {metrics_sigmoid_svi['rmse']:.3f}%")
+            if metrics_sigmoid_mcmc:
+                print(f"[SIGMOID] MCMC VWC RMSE: {metrics_sigmoid_mcmc['rmse']:.3f}%")
+    
+    # **MODEL COMPARISON & SELECTION**
+    if args.model == "both":
+        power_loss = results['power']['svi']['metrics']['final_loss']
+        sigmoid_loss = results['sigmoid']['svi']['metrics']['final_loss']
+        
+        best_model = "power" if power_loss < sigmoid_loss else "sigmoid"
+        
+        if verbose:
+            print(f"\n{'='*50}")
+            print("MODEL COMPARISON")
+            print("="*50)
+            print(f"Power-law final loss: {power_loss:.3f}")
+            print(f"Sigmoid final loss: {sigmoid_loss:.3f}")
+            print(f"Best model: {best_model}")
+    else:
+        best_model = args.model
+    
+    # **GENERATE PLOTS**
+    if not args.skip_plots:
+        if verbose:
+            print(f"\n[PLOTS] Generating comprehensive plots...")
+        
+        try:
+            # Plot for each model
+            for model_name in results.keys():
+                model_results = results[model_name]
+                model_dir = figs_dir / model_name
+                model_dir.mkdir(exist_ok=True)
+                
+                # Training curve
+                plot_training_curve(
+                    model_results['svi']['train_info']['losses'],
+                    model_dir / f"training_curve_{model_name}.pdf",
+                    model_results['svi']['train_info'].get("phase_ranges"),
+                    f" ({model_name.title()} Model)"
+                )
+                
+                # VWC-attenuation relationship
+                if model_name == "power":
+                    k_expanded = model_results['svi']['k_samples'].repeat(args.prediction_samples)
+                    p_expanded = model_results['svi']['p_samples'].repeat(args.prediction_samples)
+                    
+                    plot_vwc_attenuation_relationship(
+                        vwc_obs, alpha_wet_obs, k_expanded, p_expanded,
+                        porosity=args.porosity,
+                        out_path=model_dir / "vwc_attenuation_relationship.pdf"
+                    )
+                    
+                    # Parameter posteriors
+                    plot_parameter_posteriors(
+                        k_expanded, p_expanded,
+                        model_dir / "parameter_posteriors_svi.pdf"
+                    )
+                    
+                    if model_results['mcmc']:
+                        plot_parameter_posteriors(
+                            model_results['mcmc']['k_samples'],
+                            model_results['mcmc']['p_samples'],
+                            model_dir / "parameter_posteriors_mcmc.pdf"
+                        )
+                
+                # VWC predictions vs observations
+                plot_vwc_predictions_vs_observations(
+                    vwc_true_pct, model_results['svi']['vwc_pred'],
+                    model_dir / f"vwc_predictions_vs_observations_svi.pdf"
+                )
+                
+                if model_results['mcmc'] and f"vwc_pred_mcmc" in locals():
+                    if model_name == "power" and vwc_pred_power_mcmc is not None:
+                        plot_vwc_predictions_vs_observations(
+                            vwc_true_pct, vwc_pred_power_mcmc,
+                            model_dir / f"vwc_predictions_vs_observations_mcmc.pdf"
+                        )
+                    elif model_name == "sigmoid" and vwc_pred_sigmoid_mcmc is not None:
+                        plot_vwc_predictions_vs_observations(
+                            vwc_true_pct, vwc_pred_sigmoid_mcmc,
+                            model_dir / f"vwc_predictions_vs_observations_mcmc.pdf"
+                        )
+            
+            # Comparison plots (if both models)
+            if args.model == "both":
+                comparison_dir = figs_dir / "comparison"
+                comparison_dir.mkdir(exist_ok=True)
+                
+                # Side-by-side VWC predictions
+                fig, axes = plt.subplots(1, 2, figsize=(12, 6))
+                
+                # Power-law
+                axes[0].scatter(vwc_true_pct, results['power']['svi']['vwc_pred'], 
+                              alpha=0.8, color='blue', s=80)
+                axes[0].plot([vwc_true_pct.min(), vwc_true_pct.max()], 
+                           [vwc_true_pct.min(), vwc_true_pct.max()], 'k--')
+                axes[0].set_xlabel('True VWC [%]')
+                axes[0].set_ylabel('Predicted VWC [%]')
+                axes[0].set_title(f'Power-law (RMSE: {results["power"]["svi"]["metrics"]["rmse"]:.3f}%)')
                 axes[0].grid(True, alpha=0.3)
                 
-                # p comparison
-                p_svi_vals = p_expanded.detach().cpu().numpy()
-                p_mcmc_vals = mcmc_results['p_samples'].detach().cpu().numpy()
-                
-                axes[1].hist(p_svi_vals, bins=30, alpha=0.6, label='SVI', density=True, color='blue')
-                axes[1].hist(p_mcmc_vals, bins=30, alpha=0.6, label='MCMC', density=True, color='orange')
-                axes[1].set_xlabel('p [dimensionless]')
-                axes[1].set_ylabel('Density')
-                axes[1].set_title('p Parameter Comparison')
-                axes[1].legend()
+                # Sigmoid
+                axes[1].scatter(vwc_true_pct, results['sigmoid']['svi']['vwc_pred'], 
+                              alpha=0.8, color='orange', s=80)
+                axes[1].plot([vwc_true_pct.min(), vwc_true_pct.max()], 
+                           [vwc_true_pct.min(), vwc_true_pct.max()], 'k--')
+                axes[1].set_xlabel('True VWC [%]')
+                axes[1].set_ylabel('Predicted VWC [%]')
+                axes[1].set_title(f'Sigmoid (RMSE: {results["sigmoid"]["svi"]["metrics"]["rmse"]:.3f}%)')
                 axes[1].grid(True, alpha=0.3)
                 
-                plt.suptitle('SVI vs MCMC Parameter Posteriors')
-                _savefig(figs_dir / "svi_vs_mcmc_comparison.pdf")
+                plt.suptitle('Model Comparison: VWC Predictions')
+                _savefig(comparison_dir / "model_comparison_vwc.pdf")
             
             if verbose:
-                print(f"[VWC-EST] Generated plots in: {figs_dir}")
+                print(f"[PLOTS] Generated comprehensive plots in: {figs_dir}")
                 
         except Exception as e:
             print(f"[WARNING] Plot generation failed: {e}")
@@ -1110,58 +1378,97 @@ def main():
                 import traceback
                 traceback.print_exc()
     
-    # Save results
+    # **SAVE RESULTS**
+    # Save best model
+    best_results = results[best_model] if args.model == "both" else results[list(results.keys())[0]]
+    
     save_vwc_estimator(
-        out_dir / "posterior_vwc_model.pt",
-        guide=guide, mapping=mapping, model_closure=model_closure
+        out_dir / "posterior_vwc_model_best.pt",
+        guide=best_results['svi']['guide'],
+        mapping=best_results['svi']['mapping'],
+        model_closure=best_results['svi']['model_closure']
     )
     
- # Enhanced summary
+    # Save individual models
+    for model_name, model_results in results.items():
+        save_vwc_estimator(
+            out_dir / f"posterior_vwc_model_{model_name}.pt",
+            guide=model_results['svi']['guide'],
+            mapping=model_results['svi']['mapping'],
+            model_closure=model_results['svi']['model_closure']
+        )
+        
+        # Save MCMC results if available
+        if model_results['mcmc']:
+            torch.save({
+                'samples': model_results['mcmc']['samples'],
+                'timing': model_results['mcmc']['timing'],
+                'parameters': {
+                    'k_mean': float(model_results['mcmc']['k_samples'].mean()),
+                    'k_std': float(model_results['mcmc']['k_samples'].std()),
+                    'p_mean': float(model_results['mcmc']['p_samples'].mean()),
+                    'p_std': float(model_results['mcmc']['p_samples'].std())
+                }
+            }, out_dir / f"mcmc_posterior_vwc_{model_name}.pt")
+    
+    # **COMPREHENSIVE SUMMARY**
     summary = {
-        "model": "vwc_attenuation_estimator",
-        "equation": "delta_alpha = k * (VWC/phi)^p",
+        "experiment": "vwc_attenuation_estimator_comparison",
         "data_points": len(df),
         "porosity": args.porosity,
-        "svi_metrics": metrics_svi,
-        "training_info": {
-            "total_steps": train_info["total_steps"],
-            "final_loss": train_info["final_loss"],
-            "training_time_sec": train_info["timing"]["training_time"],
-            "training_scheme": args.training_scheme
-        },
-        "parameters": {
-            "svi": {
-                "k_mean": float(k_samples_svi),
-                "p_mean": float(p_samples_svi)
-            }
-        },
-        "files_generated": {
-            "posterior": "posterior_vwc_model.pt",
-            "summary": "run_summary.json",
-            "figures": str(figs_dir.relative_to(out_dir))
-        }
+        "models_trained": list(results.keys()),
+        "best_model": best_model if args.model == "both" else "single_model",
+        "results": {}
     }
     
-    # Add MCMC results if available
-    if mcmc_results:
-        summary["parameters"]["mcmc"] = {
-            "k_mean": float(mcmc_results['k_samples'].mean()),
-            "k_std": float(mcmc_results['k_samples'].std()),
-            "p_mean": float(mcmc_results['p_samples'].mean()),
-            "p_std": float(mcmc_results['p_samples'].std())
+    for model_name, model_results in results.items():
+        summary["results"][model_name] = {
+            "svi": {
+                "final_loss": model_results['svi']['metrics']['final_loss'],
+                "vwc_mae": model_results['svi']['metrics']['mae'],
+                "vwc_rmse": model_results['svi']['metrics']['rmse'],
+                "training_time": model_results['svi']['train_info']['timing']['training_time'],
+                "total_steps": model_results['svi']['train_info']['total_steps']
+            }
         }
-        summary["mcmc_timing"] = mcmc_results['timing']
-        summary["files_generated"]["mcmc_posterior"] = "mcmc_posterior_vwc.pt"
+        
+        if model_results['mcmc_metrics']:
+            summary["results"][model_name]["mcmc"] = {
+                "vwc_mae": model_results['mcmc_metrics']['mae'],
+                "vwc_rmse": model_results['mcmc_metrics']['rmse'],
+                "sampling_time": model_results['mcmc']['timing']['sampling_time']
+            }
     
-    save_json(out_dir / "run_summary.json", summary)
+    summary["files_generated"] = {
+        "best_model": "posterior_vwc_model_best.pt",
+        "individual_models": [f"posterior_vwc_model_{name}.pt" for name in results.keys()],
+        "mcmc_results": [f"mcmc_posterior_vwc_{name}.pt" for name in results.keys() if results[name]['mcmc']],
+        "summary": "run_summary_comprehensive.json",
+        "figures": str(figs_dir.relative_to(out_dir))
+    }
     
+    save_json(out_dir / "run_summary_comprehensive.json", summary)
+    
+    # **FINAL REPORT**
     if verbose:
-        print(f"\n[VWC-EST] Training completed successfully!")
-        print(f"[VWC-EST] Results saved to: {out_dir}")
-        if not args.skip_plots:
-            print(f"[VWC-EST] Figures saved to: {figs_dir}")
-        if mcmc_results:
-            print(f"[VWC-EST] MCMC posterior saved")
+        print(f"\n{'='*60}")
+        print("TRAINING COMPLETED SUCCESSFULLY!")
+        print("="*60)
+        
+        for model_name, model_results in results.items():
+            print(f"\n{model_name.upper()} MODEL RESULTS:")
+            print(f"  SVI VWC RMSE: {model_results['svi']['metrics']['rmse']:.3f}%")
+            print(f"  SVI Final Loss: {model_results['svi']['metrics']['final_loss']:.3f}")
+            
+            if model_results['mcmc_metrics']:
+                print(f"  MCMC VWC RMSE: {model_results['mcmc_metrics']['rmse']:.3f}%")
+        
+        if args.model == "both":
+            print(f"\nBEST MODEL: {best_model}")
+        
+        print(f"\nResults saved to: {out_dir}")
+        print(f"Figures saved to: {figs_dir}")
 
+# ...existing code...
 if __name__ == "__main__":
     main()

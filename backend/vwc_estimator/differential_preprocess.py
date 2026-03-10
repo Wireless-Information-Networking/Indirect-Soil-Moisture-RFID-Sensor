@@ -119,6 +119,8 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
                     flat_cols.append(f"{col[0]}_{col[1]}")
         
         df_agg.columns = flat_cols
+
+    df_agg = df_agg.loc[:, ~df_agg.columns.duplicated()]
     
     print(f"[DEBUG] Final columns: {list(df_agg.columns)}")
     

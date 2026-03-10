@@ -50,7 +50,7 @@ def validate_vwc_levels(df, expected_levels=[4, 8, 12, 16, 20]):
     
     return df
 
-def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
+def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
     """
     Process data for a single tag at a specific depth.
     
@@ -78,6 +78,8 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
     agg_cols = ["distance_bin", "antenna", "power_dbm", "frequencyMHz"]
     if "vwc" in df_tag.columns:
         agg_cols.append("vwc")
+
+    has_vwc = "vwc" in df_tag.columns
     
         # Aggregation functions
     agg_dict = {
@@ -93,17 +95,24 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
     
     df_agg = df_tag.groupby(agg_cols).agg(agg_dict).reset_index()
     
-    # Flatten column names
-    df_agg.columns = [
-        "distance_bin", "antenna", "power_dbm", "frequencyMHz"] + (
-        ["vwc"] if "vwc" in agg_cols else []
-    ) + [
+    # FIX: Build column names dynamically based on actual columns
+    base_group_cols = ["distance_bin", "antenna", "power_dbm", "frequencyMHz"]
+    new_col_names = base_group_cols.copy()
+    
+    if has_vwc:
+        new_col_names.append("vwc")
+    
+    # Add the aggregated columns
+    new_col_names.extend([
         "rssi_mean", "rssi_std", "n_measurements", 
         "distance", "depth", "lambda"
-    ]
+    ])
     
-    # FIX: Round VWC if present
-    if "vwc" in df_agg.columns:
+    # Flatten column names
+    df_agg.columns = new_col_names
+    
+    # FIX: Convert and map VWC if present
+    if has_vwc:
         # Convert fractional VWC to percentage if needed
         if df_agg['vwc'].max() <= 1.0:
             df_agg['vwc'] = df_agg['vwc'] * 100
@@ -112,13 +121,17 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
         experimental_levels = [4, 8, 12, 16, 20]
         df_agg['vwc'] = map_vwc_to_experimental_levels(df_agg['vwc'].values, experimental_levels)
     
-    # Calculate empirical observation noise
-    df_agg["sigma_obs_emp"] = df_agg["rssi_std"] / np.sqrt(df_agg["n_measurements"])
-    df_agg["sigma_obs_emp"] = df_agg["sigma_obs_emp"].fillna(1.0).clip(lower=0.1)
+    # Add empirical noise estimate
+    df_agg["sigma_obs_emp"] = np.maximum(
+        df_agg["rssi_std"] / np.sqrt(np.maximum(df_agg["n_measurements"], 1)),
+        0.1  # Minimum empirical noise floor
+    )
     
-    # Clean up
-    df_agg = df_agg.rename(columns={"rssi_mean": "rssi", "n_measurements": "n"})
-    df_agg = df_agg.drop(columns=["rssi_std", "distance_bin"])
+    # Add tag metadata
+    df_agg["tag_id"] = tag_id
+    df_agg["tag_depth"] = depth_cm
+    
+    print(f"[INFO] Processed tag {tag_id} (depth={depth_cm}cm): {len(df_agg)} measurement groups")
     
     return df_agg
 
@@ -228,9 +241,10 @@ def prepare_differential_wet_data():
         r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/05-VWC-12", False)
     raw_df16 = dm.load_measurements(
         r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/06-VWC-16", False)
+    raw_df20 = dm.load_measurements(r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/07-VWC-20", False)
     
     # Combine all VWC data
-    raw_wet_df = pd.concat([raw_df4, raw_df8, raw_df12, raw_df16], ignore_index=True)
+    raw_wet_df = pd.concat([raw_df4, raw_df8, raw_df12, raw_df16, raw_df20], ignore_index=True)
 
     raw_wet_df = raw_wet_df[np.abs(raw_wet_df['power_dbm'] - 29.0) < 0.1].copy()
     

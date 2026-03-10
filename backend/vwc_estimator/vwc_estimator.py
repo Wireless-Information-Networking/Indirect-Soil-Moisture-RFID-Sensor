@@ -851,6 +851,22 @@ def main():
                 'k_samples': k_mcmc,
                 'p_samples': p_mcmc
             }
+
+            # **ADD: Save MCMC results to disk**
+            mcmc_save_path = out_dir / "mcmc_posterior_vwc.pt"
+            torch.save({
+                'samples': mcmc_samples,
+                'timing': mcmc_timing,
+                'parameters': {
+                    'k_mean': float(k_mcmc.mean()),
+                    'k_std': float(k_mcmc.std()),
+                    'p_mean': float(p_mcmc.mean()),
+                    'p_std': float(p_mcmc.std())
+                }
+            }, mcmc_save_path)
+            
+            if verbose:
+                print(f"[VWC-EST] MCMC results saved to: {mcmc_save_path}")
             
         except Exception as e:
             print(f"[WARNING] MCMC training failed: {e}")
@@ -885,6 +901,87 @@ def main():
     except Exception as e:
         print(f"[WARNING] SVI prediction failed: {e}")
         metrics_svi = {}
+
+    # **ADD: Generate plots (if not skipped)**
+    if not args.skip_plots:
+        try:
+            if verbose:
+                print(f"[VWC-EST] Generating plots...")
+            
+            # 1. Training curve
+            plot_training_curve(
+                train_info["losses"], 
+                figs_dir / "training_curve_vwc.pdf",
+                train_info.get("phase_ranges"),
+                " (VWC Estimation)"
+            )
+            
+            # 2. VWC-attenuation relationship 
+            plot_vwc_attenuation_relationship(
+                vwc_obs, alpha_wet_obs, 
+                k_expanded, p_expanded,  # Use expanded samples for uncertainty
+                porosity=args.porosity,
+                out_path=figs_dir / "vwc_attenuation_relationship.pdf"
+            )
+            
+            # 3. Parameter posteriors (SVI)
+            plot_parameter_posteriors(
+                k_expanded, p_expanded,
+                figs_dir / "parameter_posteriors_svi.pdf"
+            )
+            
+            # 4. VWC predictions vs observations (if available)
+            if 'vwc_pred_svi' in locals():
+                plot_vwc_predictions_vs_observations(
+                    vwc_obs, vwc_pred_svi,
+                    figs_dir / "vwc_predictions_vs_observations.pdf"
+                )
+            
+            # 5. MCMC parameter posteriors (if available)
+            if mcmc_results is not None:
+                plot_parameter_posteriors(
+                    mcmc_results['k_samples'], mcmc_results['p_samples'],
+                    figs_dir / "parameter_posteriors_mcmc.pdf"
+                )
+                
+                # 6. SVI vs MCMC comparison
+                fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+                
+                # k comparison
+                k_svi_vals = k_expanded.detach().cpu().numpy()
+                k_mcmc_vals = mcmc_results['k_samples'].detach().cpu().numpy()
+                
+                axes[0].hist(k_svi_vals, bins=30, alpha=0.6, label='SVI', density=True, color='blue')
+                axes[0].hist(k_mcmc_vals, bins=30, alpha=0.6, label='MCMC', density=True, color='orange')
+                axes[0].set_xlabel('k [Np/m]')
+                axes[0].set_ylabel('Density')
+                axes[0].set_title('k Parameter Comparison')
+                axes[0].legend()
+                axes[0].grid(True, alpha=0.3)
+                
+                # p comparison
+                p_svi_vals = p_expanded.detach().cpu().numpy()
+                p_mcmc_vals = mcmc_results['p_samples'].detach().cpu().numpy()
+                
+                axes[1].hist(p_svi_vals, bins=30, alpha=0.6, label='SVI', density=True, color='blue')
+                axes[1].hist(p_mcmc_vals, bins=30, alpha=0.6, label='MCMC', density=True, color='orange')
+                axes[1].set_xlabel('p [dimensionless]')
+                axes[1].set_ylabel('Density')
+                axes[1].set_title('p Parameter Comparison')
+                axes[1].legend()
+                axes[1].grid(True, alpha=0.3)
+                
+                plt.suptitle('SVI vs MCMC Parameter Posteriors')
+                _savefig(figs_dir / "svi_vs_mcmc_comparison.pdf")
+            
+            if verbose:
+                print(f"[VWC-EST] Generated plots in: {figs_dir}")
+                
+        except Exception as e:
+            print(f"[WARNING] Plot generation failed: {e}")
+            if verbose:
+                import traceback
+                traceback.print_exc()
     
     # Save results
     save_vwc_estimator(
@@ -892,30 +989,52 @@ def main():
         guide=guide, mapping=mapping, model_closure=model_closure
     )
     
-    # Summary
+ # Enhanced summary
     summary = {
         "model": "vwc_attenuation_estimator",
+        "equation": "delta_alpha = k * (VWC/phi)^p",
         "data_points": len(df),
         "porosity": args.porosity,
         "svi_metrics": metrics_svi,
-        "training_info": train_info,
+        "training_info": {
+            "total_steps": train_info["total_steps"],
+            "final_loss": train_info["final_loss"],
+            "training_time_sec": train_info["timing"]["training_time"],
+            "training_scheme": args.training_scheme
+        },
         "parameters": {
-            "k_svi": float(k_samples_svi),
-            "p_svi": float(p_samples_svi)
+            "svi": {
+                "k_mean": float(k_samples_svi),
+                "p_mean": float(p_samples_svi)
+            }
+        },
+        "files_generated": {
+            "posterior": "posterior_vwc_model.pt",
+            "summary": "run_summary.json",
+            "figures": str(figs_dir.relative_to(out_dir))
         }
     }
     
+    # Add MCMC results if available
     if mcmc_results:
-        summary["parameters"].update({
-            "k_mcmc": float(mcmc_results['k_samples'].mean()),
-            "p_mcmc": float(mcmc_results['p_samples'].mean())
-        })
+        summary["parameters"]["mcmc"] = {
+            "k_mean": float(mcmc_results['k_samples'].mean()),
+            "k_std": float(mcmc_results['k_samples'].std()),
+            "p_mean": float(mcmc_results['p_samples'].mean()),
+            "p_std": float(mcmc_results['p_samples'].std())
+        }
+        summary["mcmc_timing"] = mcmc_results['timing']
+        summary["files_generated"]["mcmc_posterior"] = "mcmc_posterior_vwc.pt"
     
     save_json(out_dir / "run_summary.json", summary)
     
     if verbose:
         print(f"\n[VWC-EST] Training completed successfully!")
         print(f"[VWC-EST] Results saved to: {out_dir}")
+        if not args.skip_plots:
+            print(f"[VWC-EST] Figures saved to: {figs_dir}")
+        if mcmc_results:
+            print(f"[VWC-EST] MCMC posterior saved")
 
 if __name__ == "__main__":
     main()

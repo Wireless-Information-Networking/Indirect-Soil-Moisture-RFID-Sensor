@@ -555,13 +555,13 @@ def plot_differential_predictions(delta_true, delta_samples, depth_diff, out_pat
     plt.figure(figsize=(10, 6))
     
     # Observations
-    plt.scatter(depth_diff, delta_true, s=30, alpha=0.7, label="Observed Δ_RSSI", zorder=3)
+    plt.scatter(depth_diff, delta_true, s=30, alpha=0.7, label=r"Observed $\Delta RSSI$", zorder=3)
     
     # Predictions
     plt.plot(depth_diff[idx], delta_mean[idx], linewidth=2.5, color='blue', 
             label="Predicted mean", zorder=2)
     plt.fill_between(depth_diff[idx], delta_lo[idx], delta_hi[idx], 
-                    alpha=0.3, color='blue', label="95% CI", zorder=1)
+                    alpha=0.3, color='blue', label=r"95\% CI", zorder=1)
     
     plt.xlabel("Depth difference [m]")
     plt.ylabel("Differential RSSI [dB]")

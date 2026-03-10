@@ -8,6 +8,48 @@ project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 from backend.feature_engineering import data_manager as dm
 
+# Add this function to both full_preprocess.py and differential_preprocess.py
+def map_vwc_to_experimental_levels(vwc_values, experimental_levels=[4, 8, 12, 16, 20]):
+    """
+    Map measured VWC values to the nearest experimental level.
+    
+    Args:
+        vwc_values: Array of measured VWC values (as percentages)
+        experimental_levels: Known experimental VWC levels
+    
+    Returns:
+        Array of mapped VWC values
+    """
+    vwc_mapped = np.zeros_like(vwc_values, dtype=int)
+    
+    for i, vwc in enumerate(vwc_values):
+        # Find the closest experimental level
+        distances = np.abs(np.array(experimental_levels) - vwc)
+        closest_idx = np.argmin(distances)
+        vwc_mapped[i] = experimental_levels[closest_idx]
+    
+    return vwc_mapped
+
+def validate_vwc_levels(df, expected_levels=[4, 8, 12, 16, 20]):
+    """Validate that we have the expected VWC levels."""
+    if 'vwc' in df.columns:
+        unique_vwc = sorted(df['vwc'].unique())
+        
+        print(f"[VWC VALIDATION] Found VWC levels: {unique_vwc}")
+        print(f"[VWC VALIDATION] Expected VWC levels: {expected_levels}")
+        print(f"[VWC VALIDATION] Number of unique levels: {len(unique_vwc)}")
+        
+        if len(unique_vwc) != len(expected_levels):
+            print(f"[WARNING] Expected {len(expected_levels)} levels, got {len(unique_vwc)}")
+        
+        # Count measurements per VWC level
+        vwc_counts = df['vwc'].value_counts().sort_index()
+        print("[VWC VALIDATION] Measurements per VWC level:")
+        for vwc, count in vwc_counts.items():
+            print(f"  VWC {vwc}%: {count} measurements")
+    
+    return df
+
 def prepare_wet_soil_data():
     # Load the VWC datasets (excluding the dry soil distance dataset)
     raw_df4  = dm.load_measurements(r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/03-VWC-04", False)
@@ -51,7 +93,13 @@ def prepare_wet_soil_data():
         .rename(columns={"distance_bin": "distance", "lambda_": "lambda", "vwc_mean": "vwc"})
     )
     
-    df['vwc'] = np.round(df['vwc']).astype(int)
+    if df['vwc'].max() <= 1.0:  # If values are fractional (0.0 to 1.0)
+        df['vwc'] = df['vwc'] * 100  # Convert to percentage
+    
+    # Map to known experimental levels instead of simple rounding
+    experimental_levels = [4, 8, 12, 16, 20]
+    df['vwc'] = map_vwc_to_experimental_levels(df['vwc'].values, experimental_levels)
+
     df["rssi"] = df["rssi_mean"]
     df["rssi_sem"] = df["rssi_std"] / np.sqrt(df["n"].clip(lower=1))
     df = df[df["n"] >= 2].reset_index(drop=True)
@@ -69,6 +117,7 @@ def prepare_wet_soil_data():
     print(f"VWC range in dataset: {df_ant2['vwc'].min():.1f} - {df_ant2['vwc'].max():.1f}%")
     print(f"Number of unique VWC levels: {df_ant2['vwc'].nunique()}")
     
+    df_ant2 = validate_vwc_levels(df_ant2)
     return df_ant2
 
 # Add to baseline_preprocess.py, full_preprocess.py, differential_preprocess.py

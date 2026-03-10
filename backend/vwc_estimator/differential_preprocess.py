@@ -8,6 +8,48 @@ project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 from backend.feature_engineering import data_manager as dm
 
+# Add this function to both full_preprocess.py and differential_preprocess.py
+def map_vwc_to_experimental_levels(vwc_values, experimental_levels=[4, 8, 12, 16, 20]):
+    """
+    Map measured VWC values to the nearest experimental level.
+    
+    Args:
+        vwc_values: Array of measured VWC values (as percentages)
+        experimental_levels: Known experimental VWC levels
+    
+    Returns:
+        Array of mapped VWC values
+    """
+    vwc_mapped = np.zeros_like(vwc_values, dtype=int)
+    
+    for i, vwc in enumerate(vwc_values):
+        # Find the closest experimental level
+        distances = np.abs(np.array(experimental_levels) - vwc)
+        closest_idx = np.argmin(distances)
+        vwc_mapped[i] = experimental_levels[closest_idx]
+    
+    return vwc_mapped
+
+def validate_vwc_levels(df, expected_levels=[4, 8, 12, 16, 20]):
+    """Validate that we have the expected VWC levels."""
+    if 'vwc' in df.columns:
+        unique_vwc = sorted(df['vwc'].unique())
+        
+        print(f"[VWC VALIDATION] Found VWC levels: {unique_vwc}")
+        print(f"[VWC VALIDATION] Expected VWC levels: {expected_levels}")
+        print(f"[VWC VALIDATION] Number of unique levels: {len(unique_vwc)}")
+        
+        if len(unique_vwc) != len(expected_levels):
+            print(f"[WARNING] Expected {len(expected_levels)} levels, got {len(unique_vwc)}")
+        
+        # Count measurements per VWC level
+        vwc_counts = df['vwc'].value_counts().sort_index()
+        print("[VWC VALIDATION] Measurements per VWC level:")
+        for vwc, count in vwc_counts.items():
+            print(f"  VWC {vwc}%: {count} measurements")
+    
+    return df
+
 def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
     """
     Process data for a single tag at a specific depth.
@@ -62,7 +104,13 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.1):
     
     # FIX: Round VWC if present
     if "vwc" in df_agg.columns:
-        df_agg['vwc'] = np.round(df_agg['vwc']).astype(int)
+        # Convert fractional VWC to percentage if needed
+        if df_agg['vwc'].max() <= 1.0:
+            df_agg['vwc'] = df_agg['vwc'] * 100
+        
+        # Map to experimental levels instead of rounding
+        experimental_levels = [4, 8, 12, 16, 20]
+        df_agg['vwc'] = map_vwc_to_experimental_levels(df_agg['vwc'].values, experimental_levels)
     
     # Calculate empirical observation noise
     df_agg["sigma_obs_emp"] = df_agg["rssi_std"] / np.sqrt(df_agg["n_measurements"])
@@ -245,7 +293,7 @@ def prepare_differential_wet_data():
     print(f"[INFO] Final VWC differential dataset: {len(df_final)} measurements")
     print(f"[INFO] VWC levels: {sorted(df_final['vwc'].unique())}")
     print(f"[INFO] Measurements per VWC level: {df_final['vwc'].value_counts().to_dict()}")
-    
+    df_final = validate_vwc_levels(df_final)
     return df_final
 
 # ...existing code...

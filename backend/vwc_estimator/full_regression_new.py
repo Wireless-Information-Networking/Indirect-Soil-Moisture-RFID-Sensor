@@ -1171,7 +1171,7 @@ def plot_delta_alpha_distribution_comparison(svi_ppc, mcmc_predictions, out_path
         # Add value labels
         for i, (bar, mean, std) in enumerate(zip(bars, means, stds)):
             ax2.text(bar.get_x() + bar.get_width()/2., bar.get_height() + std,
-                    f'{mean:.4f}$\pm${std:.4f}', ha='center', va='bottom', fontsize=9)
+                    fr'{mean:.4f} $\pm$ {std:.4f}', ha='center', va='bottom', fontsize=9)
         
         plt.tight_layout()
         _savefig(out_path)

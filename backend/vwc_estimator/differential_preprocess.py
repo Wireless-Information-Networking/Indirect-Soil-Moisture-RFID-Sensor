@@ -330,38 +330,63 @@ def prepare_differential_wet_data():
         suffixes=("_shallow", "_deep"), 
         how="inner"
     )
+
+    print(f"[INFO] Matched VWC pairs: {len(df_diff)} differential measurements")
     
     if df_diff.empty:
         raise ValueError("No matching VWC measurement conditions between tags!")
     
-    print(f"[INFO] Matched VWC pairs: {len(df_diff)} differential measurements")
+    rssi_shallow_col = None
+    rssi_deep_col = None
     
-    # Calculate differential quantities
-    df_diff["delta_rssi"] = df_diff["rssi_shallow"] - df_diff["rssi_deep"]
-    df_diff["depth_diff"] = df_diff["depth_shallow"] - df_diff["depth_deep"]
+    for col in df_diff.columns:
+        if 'rssi_mean' in col and 'shallow' in col:
+            rssi_shallow_col = col
+        elif 'rssi_mean' in col and 'deep' in col:
+            rssi_deep_col = col
     
-    # Combined empirical noise
-    df_diff["sigma_diff_emp"] = np.sqrt(
-        df_diff["sigma_obs_emp_shallow"]**2 + df_diff["sigma_obs_emp_deep"]**2
+    if rssi_shallow_col is None or rssi_deep_col is None:
+        print(f"[ERROR] Could not find RSSI columns after merge")
+        print(f"[ERROR] Available columns: {df_diff.columns.tolist()}")
+        raise ValueError("Missing RSSI columns after merge")
+    
+    print(f"[DEBUG] Using RSSI columns: {rssi_shallow_col} - {rssi_deep_col}")
+    
+    # Calculate differential RSSI
+    df_diff["delta_rssi"] = df_diff[rssi_shallow_col] - df_diff[rssi_deep_col]
+    
+    # Calculate combined empirical uncertainty
+    sigma_shallow_col = rssi_shallow_col.replace('rssi_mean', 'sigma_obs_emp')
+    sigma_deep_col = rssi_deep_col.replace('rssi_mean', 'sigma_obs_emp') 
+    
+    df_diff["sigma_delta_emp"] = np.sqrt(
+        df_diff[sigma_shallow_col]**2 + df_diff[sigma_deep_col]**2
     )
     
-    # Keep essential columns
-    keep_cols = [
-        "delta_rssi", "depth_diff", "vwc", "distance", "antenna",
-        "power_dbm", "frequencyMHz", "lambda_shallow", "sigma_diff_emp", 
-        "n_shallow", "n_deep"
+    # **COPY THE SAME COLUMN SELECTION LOGIC FROM DRY DATA**
+    essential_cols = [
+        "distance", "antenna", "power_dbm", "frequencyMHz", 
+        "vwc",  # Keep VWC for wet data
+        "lambda_shallow",  # Use suffixed name
+        "delta_rssi", "sigma_delta_emp"
     ]
     
-    df_final = df_diff[keep_cols].copy()
+    # Add depth difference
+    df_diff["depth_diff"] = df_diff["tag_depth_deep"] - df_diff["tag_depth_shallow"] 
+    essential_cols.append("depth_diff")
+    
+    # Select and clean final columns
+    df_final = df_diff[essential_cols].copy()
+    
+    # Rename lambda_shallow back to lambda for consistency
     df_final = df_final.rename(columns={"lambda_shallow": "lambda"})
     
-    # Filter for antenna 2
-    df_final = df_final[df_final["antenna"] == 2].reset_index(drop=True)
-    
-    print(f"[INFO] Final VWC differential dataset: {len(df_final)} measurements")
-    print(f"[INFO] VWC levels: {sorted(df_final['vwc'].unique())}")
-    print(f"[INFO] Measurements per VWC level: {df_final['vwc'].value_counts().to_dict()}")
+    # Add validation
     df_final = validate_vwc_levels(df_final)
+    
+    print(f"[INFO] Final differential wet data: {len(df_final)} measurements")
+    print(f"[INFO] Delta RSSI range: {df_final['delta_rssi'].min():.2f} to {df_final['delta_rssi'].max():.2f} dB")
+    
     return df_final
 
 # ...existing code...

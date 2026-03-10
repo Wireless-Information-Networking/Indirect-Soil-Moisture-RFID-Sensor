@@ -728,10 +728,6 @@ def plot_vwc_predictions_vs_observations(vwc_true, vwc_pred, out_path):
     rmse = np.sqrt(np.mean((vwc_pred - vwc_true)**2))
     r2 = 1 - np.sum((vwc_true - vwc_pred)**2) / np.sum((vwc_true - np.mean(vwc_true))**2)
     
-    plt.text(0.05, 0.95, fr'MAE: {mae:.2f}\%\nRMSE: {rmse:.2f}\%\n$R^2$: {r2:.3f}', 
-             transform=plt.gca().transAxes, verticalalignment='top',
-             bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))
-    
     plt.xlabel(r'Observed VWC [\%]')
     plt.ylabel(r'Predicted VWC [\%]')
     plt.title('VWC Predictions vs Observations')
@@ -956,34 +952,35 @@ def main():
     if verbose:
         print(f"[VWC-EST] Computing VWC predictions...")
     
-    # Convert VWC to fractional units (0-1) if needed
-    vwc_obs_frac = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
+      # **CRITICAL FIX: Don't convert VWC units - they're already in percentage**
+    vwc_true_pct = vwc_obs  # Keep original values (4, 8, 12, 16, 20)
+    
+    # Convert to fractional for model calculations ONLY
+    vwc_obs_frac = vwc_obs / 100.0  # (0.04, 0.08, 0.12, 0.16, 0.20)
     
     # SVI VWC Predictions
     with torch.no_grad():
-        # Use posterior mean parameters
         k_mean = k_samples_svi if torch.is_tensor(k_samples_svi) else torch.tensor(k_samples_svi)
         p_mean = p_samples_svi if torch.is_tensor(p_samples_svi) else torch.tensor(p_samples_svi)
         
-        # Predict VWC from observed alpha_wet
-        vwc_pred_svi = predict_vwc_from_alpha(alpha_wet_obs, k_mean, p_mean, args.porosity)
+        # Predict VWC from observed alpha_wet (returns fractional VWC)
+        vwc_pred_frac = predict_vwc_from_alpha(alpha_wet_obs, k_mean, p_mean, args.porosity)
         
-        # Convert back to percentage if needed
-        if vwc_obs.max() > 1.0:
-            vwc_pred_svi_pct = vwc_pred_svi * 100.0
-            vwc_true_pct = vwc_obs
-        else:
-            vwc_pred_svi_pct = vwc_pred_svi
-            vwc_true_pct = vwc_obs_frac
+        # **FIX: Convert back to percentage for comparison**
+        vwc_pred_svi_pct = vwc_pred_frac * 100.0  # Convert 0.08 -> 8.0
     
-    # **Correct VWC Metrics (not alpha_wet metrics)**
+    # **Correct VWC Metrics**
     vwc_mae = torch.mean(torch.abs(vwc_pred_svi_pct - vwc_true_pct)).item()
     vwc_rmse = torch.sqrt(torch.mean((vwc_pred_svi_pct - vwc_true_pct)**2)).item()
     
     # R² for VWC predictions
     vwc_true_np = vwc_true_pct.detach().cpu().numpy()
     vwc_pred_np = vwc_pred_svi_pct.detach().cpu().numpy()
-    vwc_r2 = 1 - np.sum((vwc_true_np - vwc_pred_np)**2) / np.sum((vwc_true_np - np.mean(vwc_true_np))**2)
+    
+    # **FIX: Ensure proper R² calculation**
+    ss_res = np.sum((vwc_true_np - vwc_pred_np)**2)
+    ss_tot = np.sum((vwc_true_np - np.mean(vwc_true_np))**2)
+    vwc_r2 = 1 - (ss_res / ss_tot) if ss_tot > 0 else float('nan')
     
     if verbose:
         print(f"[VWC-EST] VWC Prediction Performance:")

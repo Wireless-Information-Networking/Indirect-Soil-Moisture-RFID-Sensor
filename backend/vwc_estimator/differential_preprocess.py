@@ -63,10 +63,18 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
     df_tag["depth"] = depth_cm / 100.0  # Convert to meters
     df_tag["distance_bin"] = (df_tag["distance"] / bin_d).round() * bin_d
     
-    # Aggregate by measurement conditions
-    agg_cols = ["distance_bin", "antenna", "power_dbm", "frequencyMHz"]
+    # Check if this is meaningful VWC data (not just zeros from dry soil)
     has_vwc = "vwc" in df_tag.columns
+    meaningful_vwc = has_vwc and (df_tag["vwc"].max() > 0.01)  # More than just measurement noise
+    
+    print(f"[DEBUG] Original data has VWC: {has_vwc}")
+    print(f"[DEBUG] Meaningful VWC data: {meaningful_vwc}")
     if has_vwc:
+        print(f"[DEBUG] VWC range: {df_tag['vwc'].min():.3f} to {df_tag['vwc'].max():.3f}")
+    
+    # Aggregate by measurement conditions (include VWC only if it's meaningful)
+    agg_cols = ["distance_bin", "antenna", "power_dbm", "frequencyMHz"]
+    if meaningful_vwc:
         agg_cols.append("vwc")
     
     # Aggregation functions
@@ -77,8 +85,8 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
         "lambda": "first"
     }
     
-    # Add VWC aggregation if present
-    if has_vwc:
+    # Add VWC aggregation if meaningful
+    if meaningful_vwc:
         agg_dict["vwc"] = "mean"
     
     df_agg = df_tag.groupby(agg_cols).agg(agg_dict).reset_index()
@@ -86,7 +94,6 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
     # DEBUG: Check what pandas actually created
     print(f"[DEBUG] df_agg.columns after groupby: {list(df_agg.columns)}")
     print(f"[DEBUG] df_agg.columns length: {len(df_agg.columns)}")
-    print(f"[DEBUG] has_vwc: {has_vwc}")
     
     # SAFE FIX: Use pandas' automatic flattening
     # First, flatten multi-level column names
@@ -115,15 +122,26 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
     
     print(f"[DEBUG] Final columns: {list(df_agg.columns)}")
     
-    # FIX: Convert and map VWC if present
-    if has_vwc and 'vwc' in df_agg.columns:
+    # FIX: Only process VWC if it's meaningful (not dry soil zeros)
+    if meaningful_vwc and 'vwc' in df_agg.columns:
+        print(f"[DEBUG] Processing VWC data (wet soil)")
+        print(f"[DEBUG] VWC sample values: {df_agg['vwc'].head().tolist()}")
+        
         # Convert fractional VWC to percentage if needed
         if df_agg['vwc'].max() <= 1.0:
             df_agg['vwc'] = df_agg['vwc'] * 100
         
-        # Map to experimental levels instead of rounding
+        # Map to experimental levels
         experimental_levels = [4, 8, 12, 16, 20]
         df_agg['vwc'] = map_vwc_to_experimental_levels(df_agg['vwc'].values, experimental_levels)
+        
+        print(f"[DEBUG] Final VWC levels: {sorted(df_agg['vwc'].unique())}")
+        
+    elif has_vwc and not meaningful_vwc:
+        print(f"[DEBUG] Skipping VWC processing (dry soil - all zeros)")
+        # For dry soil, just set a consistent VWC value if the column exists
+        if 'vwc' in df_agg.columns:
+            df_agg['vwc'] = 0  # Keep as 0 for dry soil
     
     # Add empirical noise estimate
     df_agg["sigma_obs_emp"] = np.maximum(
@@ -138,7 +156,6 @@ def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
     print(f"[INFO] Processed tag {tag_id} (depth={depth_cm}cm): {len(df_agg)} measurement groups")
     
     return df_agg
-
 
 def prepare_differential_dry_data():
     """

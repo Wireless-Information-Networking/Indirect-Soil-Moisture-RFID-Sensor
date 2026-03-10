@@ -267,10 +267,10 @@ def model_stage2_direct_delta_alpha(y_rssi, ptx_meas, lam, D, depth, vwc_obs, si
     delta_alpha_per_obs = delta_alpha_per_vwc[vwc_indices]
     
     # Store deterministic quantities for analysis
-    pyro.deterministic("delta_alpha_direct", delta_alpha_per_obs)
-    pyro.deterministic("delta_alpha_per_vwc", delta_alpha_per_vwc)  # This is what MCMC should use
-    pyro.deterministic("unique_vwc", unique_vwc)
-    pyro.deterministic("vwc_indices", vwc_indices.float())
+    if y_rssi is not None:
+        pyro.deterministic("delta_alpha_direct", delta_alpha_per_obs)
+        pyro.deterministic("unique_vwc", unique_vwc)
+        pyro.deterministic("vwc_indices", vwc_indices.float())
     
     # **Rest of the physics model stays the same**
     with pyro.plate('data_plate', N):

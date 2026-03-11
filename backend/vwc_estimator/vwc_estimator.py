@@ -100,10 +100,10 @@ def prepare_vwc_tensors(df, porosity=DEFAULT_POROSITY):
     
     # Alpha_wet uncertainties
     if 'alpha_wet_std' in df.columns:
-        alpha_wet_std = torch.tensor(df['alpha_wet_std'].values, dtype=torch.float32).clamp_min(1e-6)
+        alpha_wet_std = torch.tensor(df['alpha_wet_std'].values, dtype=torch.float32).clamp_min(0.05)
     else:
-        alpha_wet_std = torch.full_like(alpha_wet_obs, 0.01)
-        print("[WARNING] No alpha_wet_std found, using default uncertainty of 0.01 Np/m")
+        alpha_wet_std = torch.full_like(alpha_wet_obs, 0.05)
+        print("[WARNING] No alpha_wet_std found, using default uncertainty of 0.05 Np/m")
     
     # **FIX: Saturation ratio calculation**
     if vwc_obs.max() > 1.0:
@@ -125,28 +125,11 @@ def prepare_vwc_tensors(df, porosity=DEFAULT_POROSITY):
 # =================================================================================================================================== #
 def delta_alpha_vwc_model(vwc_fraction, k, p, porosity=DEFAULT_POROSITY):
     """
-    VWC-attenuation relationship: Δα(VWC) = k × (VWC/φ)^p
-    
-    Args:
-        vwc_fraction: VWC as fraction [0,1]
-        k: attenuation scale [Np/m] 
-        p: curvature exponent [≥1]
-        porosity: soil porosity φ [dimensionless]
-    
-    Returns:
-        delta_alpha: moisture-induced attenuation [Np/m]
+    VWC-attenuation relationship: Δα(VWC) = k * (VWC/φ)^p
     """
     saturation_ratio = vwc_fraction / porosity
-    saturation_ratio = saturation_ratio.clamp(min=EPS, max=1.0)
-    
-    # **ADD: Minimum baseline attenuation**
-    alpha_baseline = 0.001  # Small baseline for very low VWC
-    alpha_variable = k * torch.pow(saturation_ratio, p)
-    
-    # Combined model
-    alpha_wet = alpha_baseline + alpha_variable
-    
-    return alpha_wet.clamp_min(EPS)
+    saturation_ratio = saturation_ratio.clamp(min=0.0, max=1.0)
+    return (k * torch.pow(saturation_ratio.clamp_min(EPS), p)).clamp_min(EPS)
 
 def delta_alpha_vwc_model_sigmoid(vwc_fractional, k, p, alpha_max, porosity=DEFAULT_POROSITY):
     """
@@ -218,14 +201,15 @@ def model_vwc_attenuation_unconditioned(vwc_obs, alpha_wet_obs, alpha_wet_std, *
     N = len(vwc_obs)
     
     # Same priors
-    k = pyro.sample("k", dist.HalfNormal(torch.tensor(0.1)))
-    p_unconstrained = pyro.sample("p_unconstrained", dist.Normal(torch.tensor(2.0), torch.tensor(1.0)))
-    p = torch.nn.functional.softplus(p_unconstrained) + 1.0
+    k = pyro.sample("k", dist.LogNormal(torch.tensor(1.0), torch.tensor(1.0)))
+    p_raw = pyro.sample("p_raw", dist.Normal(torch.tensor(0.0), torch.tensor(0.5)))
+    p = 1.0 + torch.nn.functional.softplus(p_raw)
     pyro.deterministic("p", p)
     
     with pyro.plate("data_plate", N):
         # VWC-attenuation relationship
-        alpha_wet_pred = delta_alpha_vwc_model(vwc_obs, k, p, porosity)
+        vwc_fractional = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
+        alpha_wet_pred = delta_alpha_vwc_model(vwc_fractional, k, p, porosity)
         
         # Sample synthetic observations
         alpha_wet_synthetic = pyro.sample("alpha_wet_obs", dist.Normal(alpha_wet_pred, alpha_wet_std))
@@ -558,9 +542,9 @@ def predict_vwc_from_alpha_wet(alpha_wet_values, k_samples, p_samples, porosity=
     Returns:
         vwc_pred_samples: VWC predictions [n_posterior_samples, n_observations]
     """
-    alpha_wet_values = torch.tensor(alpha_wet_values) if not torch.is_tensor(alpha_wet_values) else alpha_wet_values
-    k_samples = torch.tensor(k_samples) if not torch.is_tensor(k_samples) else k_samples
-    p_samples = torch.tensor(p_samples) if not torch.is_tensor(p_samples) else p_samples
+    alpha_wet_values = torch.as_tensor(alpha_wet_values, dtype=torch.float32)
+    k_samples = torch.as_tensor(k_samples, dtype=torch.float32)
+    p_samples = torch.as_tensor(p_samples, dtype=torch.float32)
     
     n_posterior = len(k_samples)
     n_obs = len(alpha_wet_values)
@@ -616,9 +600,10 @@ def predict_vwc_from_alpha(alpha_wet, k, p, porosity):
         vwc_pred: Predicted VWC
     """
     # Ensure positive values
-    alpha_wet = torch.clamp(alpha_wet, min=1e-6)
-    k = torch.clamp(k, min=1e-6)
-    p = torch.clamp(p, min=1e-6)
+    alpha_wet = torch.as_tensor(alpha_wet, dtype=torch.float32)
+    k = torch.as_tensor(k, dtype=torch.float32)
+    p = torch.as_tensor(p, dtype=torch.float32)
+    porosity = torch.as_tensor(porosity, dtype=torch.float32)
     
     # Inverse relationship: VWC = φ × (Δα/k)^(1/p)
     vwc_pred = porosity * torch.pow(alpha_wet / k, 1.0 / p)
@@ -837,7 +822,7 @@ def plot_vwc_attenuation_relationship(vwc_obs, alpha_wet_obs, k_samples, p_sampl
     alpha_high = np.percentile(predictions, 95, axis=0)
     alpha_mean = np.mean(predictions, axis=0)
     
-    plt.fill_between(vwc_plot, alpha_low, alpha_high, alpha=0.3, color='blue', label='90\% Uncertainty')
+    plt.fill_between(vwc_plot, alpha_low, alpha_high, alpha=0.3, color='blue', label=r'90\% Uncertainty')
     plt.plot(vwc_plot, alpha_mean, 'b-', linewidth=2, label='Mean Prediction')
     
     # Plot data points
@@ -890,45 +875,48 @@ def plot_parameter_posteriors(k_samples, p_samples, out_path):
 
 # Add this plotting function:
 
-def plot_vwc_predictions_vs_observations(vwc_true, vwc_pred, out_path):
-    """Plot predicted vs observed VWC with perfect prediction line."""
-    # Convert to numpy
+def plot_vwc_predictions_vs_observations(vwc_true, vwc_pred, out_path, vwc_lower=None, vwc_upper=None):
+    """Plot predicted vs observed VWC with optional uncertainty bars."""
     vwc_true = vwc_true.detach().cpu().numpy() if torch.is_tensor(vwc_true) else np.array(vwc_true)
     vwc_pred = vwc_pred.detach().cpu().numpy() if torch.is_tensor(vwc_pred) else np.array(vwc_pred)
-    
+
+    if vwc_lower is not None:
+        vwc_lower = vwc_lower.detach().cpu().numpy() if torch.is_tensor(vwc_lower) else np.array(vwc_lower)
+    if vwc_upper is not None:
+        vwc_upper = vwc_upper.detach().cpu().numpy() if torch.is_tensor(vwc_upper) else np.array(vwc_upper)
+
     plt.figure(figsize=(6, 6))
-    
-    # Scatter plot
-    plt.scatter(vwc_true, vwc_pred, s=80, alpha=0.8, color='blue', 
-               edgecolors='darkblue', linewidth=1.5, zorder=3)
-    
-    # Perfect prediction line (y = x)
+
+    if vwc_lower is not None and vwc_upper is not None:
+        yerr = np.vstack([vwc_pred - vwc_lower, vwc_upper - vwc_pred])
+        plt.errorbar(
+            vwc_true, vwc_pred, yerr=yerr,
+            fmt='o', markersize=7, alpha=0.85,
+            capsize=4, linewidth=1.3
+        )
+    else:
+        plt.scatter(vwc_true, vwc_pred, s=80, alpha=0.8,
+                    edgecolors='black', linewidth=1.0, zorder=3)
+
     min_vwc = min(vwc_true.min(), vwc_pred.min())
     max_vwc = max(vwc_true.max(), vwc_pred.max())
-    plt.plot([min_vwc, max_vwc], [min_vwc, max_vwc], 'k--', alpha=0.8, 
-             linewidth=2, label='Perfect Prediction')
-    
-    # Add point labels
-    for i, (true_val, pred_val) in enumerate(zip(vwc_true, vwc_pred)):
-        plt.annotate(rf'{true_val:.0f}\%', (true_val, pred_val), 
-                    xytext=(5, 5), textcoords='offset points', fontsize=9)
-    
-    # Calculate and display metrics
+    plt.plot([min_vwc, max_vwc], [min_vwc, max_vwc], 'k--', linewidth=2, label='Perfect Prediction')
+
+    for true_val, pred_val in zip(vwc_true, vwc_pred):
+        plt.annotate(f'{true_val:.0f}%', (true_val, pred_val),
+                     xytext=(5, 5), textcoords='offset points', fontsize=9)
+
     mae = np.mean(np.abs(vwc_pred - vwc_true))
     rmse = np.sqrt(np.mean((vwc_pred - vwc_true)**2))
     r2 = 1 - np.sum((vwc_true - vwc_pred)**2) / np.sum((vwc_true - np.mean(vwc_true))**2)
-    
-    plt.xlabel(r'Observed VWC [\%]')
-    plt.ylabel(r'Predicted VWC [\%]')
+
+    plt.xlabel(r'Observed VWC [%]')
+    plt.ylabel(r'Predicted VWC [%]')
     plt.title('VWC Predictions vs Observations')
     plt.grid(True, alpha=0.3)
-    plt.legend()
-    
-    # Equal aspect ratio
     plt.axis('equal')
     plt.tight_layout()
     _savefig(out_path)
-
 # =================================================================================================================================== #
 # I/O HELPERS
 # =================================================================================================================================== #
@@ -1007,7 +995,7 @@ def _parse_args():
     p.add_argument("--mcmc_tree_depth", type=int, default=10)
 
     # **ADD: Model selection**
-    p.add_argument("--model", choices=["power", "sigmoid", "both"], default="both",
+    p.add_argument("--model", choices=["power", "sigmoid", "both"], default="power",
                    help="Model type: power-law, sigmoid, or compare both")
     
     # Plotting
@@ -1061,17 +1049,27 @@ def main():
             site_names=['k', 'p', 'p_unconstrained']
         )
         
-        # Extract parameters
-        if 'p' in samples_svi_power:
-            p_samples_power = samples_svi_power['p']['mean']
-            k_samples_power = samples_svi_power['k']['mean']
+        # Draw posterior samples for prediction, not only posterior means
+        predictive_power = Predictive(
+            model_closure_power,
+            guide=guide_power,
+            num_samples=args.prediction_samples,
+            return_sites=["k", "p", "p_unconstrained"]
+        )
+
+        posterior_draws_power = predictive_power()
+
+        if 'p' in posterior_draws_power:
+            p_samples_power = posterior_draws_power['p'].detach().cpu()
         else:
-            p_unconstrained = samples_svi_power.get('p_unconstrained', {}).get('mean', torch.tensor(2.0))
-            p_samples_power = torch.nn.functional.softplus(p_unconstrained) + 1.0
-            k_samples_power = samples_svi_power['k']['mean']
-        
+            p_unconstrained_samples = posterior_draws_power.get('p_unconstrained', torch.tensor([2.0]))
+            p_samples_power = (torch.nn.functional.softplus(p_unconstrained_samples) + 1.0).detach().cpu()
+
+        k_samples_power = posterior_draws_power['k'].detach().cpu()
+
         if verbose:
-            print(f"[POWER-SVI] k={float(k_samples_power):.4f}, p={float(p_samples_power):.3f}")
+            print(f"[POWER-SVI] k={float(k_samples_power.mean()):.4f} ± {float(k_samples_power.std()):.4f}, "
+                f"p={float(p_samples_power.mean()):.3f} ± {float(p_samples_power.std()):.3f}")
         
         # MCMC Training
         mcmc_results_power = None
@@ -1108,10 +1106,13 @@ def main():
         else:
             vwc_true_pct = vwc_obs
         
-        # SVI predictions
-        vwc_pred_power_svi = predict_vwc_from_alpha(
+        vwc_pred_power_svi_samples = predict_vwc_from_alpha_wet(
             alpha_wet_obs, k_samples_power, p_samples_power, args.porosity
-        ) * 100.0  # Convert to percentage
+        ) * 100.0  # [n_samples, n_obs]
+
+        vwc_pred_power_svi = vwc_pred_power_svi_samples.mean(dim=0)
+        vwc_pred_power_svi_lower = torch.quantile(vwc_pred_power_svi_samples, 0.05, dim=0)
+        vwc_pred_power_svi_upper = torch.quantile(vwc_pred_power_svi_samples, 0.95, dim=0)
         
         # MCMC predictions (if available)
         vwc_pred_power_mcmc = None
@@ -1127,6 +1128,7 @@ def main():
         metrics_power_svi = {
             'mae': float(torch.mean(torch.abs(vwc_pred_power_svi - vwc_true_pct))),
             'rmse': float(torch.sqrt(torch.mean((vwc_pred_power_svi - vwc_true_pct)**2))),
+            'mean_ci90_width': float(torch.mean(vwc_pred_power_svi_upper - vwc_pred_power_svi_lower)),
             'final_loss': train_info_power["final_loss"]
         }
         
@@ -1146,6 +1148,9 @@ def main():
                 'k_samples': k_samples_power,
                 'p_samples': p_samples_power,
                 'vwc_pred': vwc_pred_power_svi,
+                'vwc_pred_samples': vwc_pred_power_svi_samples,
+                'vwc_pred_lower': vwc_pred_power_svi_lower,
+                'vwc_pred_upper': vwc_pred_power_svi_upper,
                 'metrics': metrics_power_svi
             },
             'mcmc': mcmc_results_power,
@@ -1305,18 +1310,17 @@ def main():
                 
                 # VWC-attenuation relationship
                 if model_name == "power":
-                    k_expanded = model_results['svi']['k_samples'].repeat(args.prediction_samples)
-                    p_expanded = model_results['svi']['p_samples'].repeat(args.prediction_samples)
-                    
+                    k_samples_plot = model_results['svi']['k_samples']
+                    p_samples_plot = model_results['svi']['p_samples']
+
                     plot_vwc_attenuation_relationship(
-                        vwc_obs, alpha_wet_obs, k_expanded, p_expanded,
+                        vwc_obs, alpha_wet_obs, k_samples_plot, p_samples_plot,
                         porosity=args.porosity,
                         out_path=model_dir / "vwc_attenuation_relationship.pdf"
                     )
-                    
-                    # Parameter posteriors
+
                     plot_parameter_posteriors(
-                        k_expanded, p_expanded,
+                        k_samples_plot, p_samples_plot,
                         model_dir / "parameter_posteriors_svi.pdf"
                     )
                     
@@ -1329,8 +1333,11 @@ def main():
                 
                 # VWC predictions vs observations
                 plot_vwc_predictions_vs_observations(
-                    vwc_true_pct, model_results['svi']['vwc_pred'],
-                    model_dir / f"vwc_predictions_vs_observations_svi.pdf"
+                    vwc_true_pct,
+                    model_results['svi']['vwc_pred'],
+                    model_dir / f"vwc_predictions_vs_observations_svi.pdf",
+                    vwc_lower=model_results['svi'].get('vwc_pred_lower'),
+                    vwc_upper=model_results['svi'].get('vwc_pred_upper'),
                 )
                 
                 if model_results['mcmc'] and f"vwc_pred_mcmc" in locals():

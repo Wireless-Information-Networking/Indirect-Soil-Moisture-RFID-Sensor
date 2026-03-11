@@ -100,7 +100,7 @@ def model_differential_stage1_dry(delta_rssi, depth_diff, sigma_diff_emp=None, *
     
     with pyro.plate("data_plate", N):
         # Physics: differential attenuation (note the negative sign for dB loss)
-        mu_diff = -17.372 * alpha_dry * depth_diff
+        mu_diff = 17.372 * alpha_dry * depth_diff
         
         # Combined noise model
         if sigma_diff_emp is not None:
@@ -133,6 +133,30 @@ def _sample_seq_halfnormal(name, scale_fallback, stage1_payload):
         scale = sd.clamp_min(1e-6)
     return pyro.sample(name, dist.HalfNormal(scale))
 
+def _sample_seq_positive(name, fallback_scale, stage1_payload):
+    """
+    Sequential prior for positive parameters.
+    Uses a LogNormal moment-matched approximately to the Stage-1 posterior.
+    Falls back to HalfNormal if Stage-1 stats are unavailable.
+    """
+    stats = _extract_site_stats(stage1_payload, name)
+
+    if stats is None:
+        return pyro.sample(name, dist.HalfNormal(fallback_scale))
+
+    mean, sd = stats
+    mean = mean.clamp_min(1e-6)
+    sd = sd.clamp_min(1e-6)
+
+    # Moment-matched LogNormal:
+    # sigma_log^2 = log(1 + (sd^2 / mean^2))
+    # mu_log = log(mean) - 0.5 * sigma_log^2
+    sigma2_log = torch.log1p((sd / mean) ** 2)
+    sigma_log = torch.sqrt(sigma2_log).clamp_min(1e-6)
+    mu_log = torch.log(mean) - 0.5 * sigma2_log
+
+    return pyro.sample(name, dist.LogNormal(mu_log, sigma_log))
+
 def model_differential_stage2_wet(delta_rssi, depth_diff, vwc_obs, sigma_diff_emp=None, *,
                                  stage1_posterior, 
                                  rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, 
@@ -141,8 +165,8 @@ def model_differential_stage2_wet(delta_rssi, depth_diff, vwc_obs, sigma_diff_em
     N = len(delta_rssi)
     
     # Sequential priors from Stage 1
-    alpha_dry = _sample_seq_halfnormal("alpha_dry", torch.tensor(0.2), stage1_posterior)
-    sigma_rx = _sample_seq_halfnormal("sigma_rx", torch.tensor(0.5), stage1_posterior)
+    alpha_dry = _sample_seq_positive("alpha_dry", torch.tensor(0.2), stage1_posterior)
+    sigma_rx = _sample_seq_positive("sigma_rx", torch.tensor(0.5), stage1_posterior)
     
     # KEY: Sample one alpha_wet per unique VWC level
     unique_vwc = torch.unique(vwc_obs)
@@ -150,7 +174,7 @@ def model_differential_stage2_wet(delta_rssi, depth_diff, vwc_obs, sigma_diff_em
     
     # Sample alpha_wet for each VWC level
     with pyro.plate("vwc_levels_plate", n_vwc_levels):
-        alpha_wet_levels = pyro.sample("alpha_wet", dist.HalfNormal(torch.tensor(0.1)))
+        alpha_wet_levels = pyro.sample("alpha_wet", dist.HalfNormal(torch.tensor(0.2)))
     
     # Map VWC observations to alpha_wet values
     alpha_wet = torch.zeros_like(vwc_obs)
@@ -169,7 +193,7 @@ def model_differential_stage2_wet(delta_rssi, depth_diff, vwc_obs, sigma_diff_em
         total_alpha = alpha_dry + alpha_wet
         
         # Physics: differential attenuation
-        mu_diff = -17.372 * total_alpha * depth_diff
+        mu_diff = 17.372 * total_alpha * depth_diff
         
         # Combined noise model
         if sigma_diff_emp is not None:
@@ -495,111 +519,272 @@ def compute_comprehensive_metrics(delta_true, delta_samples, delta_mean=None, co
         'n_posterior_samples': int(delta_samples.shape[0])
     }
 
-def generate_alpha_wet_csv_from_differential(stage2_posterior_path: Path, wet_data_path: Path, 
+def generate_alpha_wet_csv_from_differential(stage2_posterior_path: Path, wet_data_path: Path,
                                            output_csv_path: Path, verbose=True):
     """
     Generate alpha_wet CSV file from differential Stage 2 results.
-    This matches the format expected by vwc_estimator.py
+
+    Preferred behavior:
+    - If alpha_wet_mapped is available and matches the number of wet observations,
+      export one row per wet-data row.
+    - Otherwise, if alpha_wet is available per VWC level, map it back to each wet-data row by VWC.
+    - Otherwise, fall back to a grouped-per-VWC CSV.
+
+    Output columns are compatible with vwc_estimator.py:
+    - vwc
+    - alpha_wet
+    - alpha_wet_std
+    Optional metadata columns are preserved when available.
     """
     if verbose:
         print(f"[CSV-GEN] Loading Stage 2 differential posterior from: {stage2_posterior_path}")
-    
+        print(f"[CSV-GEN] Loading wet data from: {wet_data_path}")
+
     # Load Stage 2 posterior
     posterior_payload = torch.load(stage2_posterior_path, map_location='cpu')
-    
-    # Load wet data to get VWC levels and measurement info
-    wet_df = pd.read_csv(wet_data_path)
-    
-    # Extract alpha_wet parameters from posterior
+
     if 'posterior' not in posterior_payload:
         raise ValueError("No posterior found in Stage 2 results")
-    
+
     posterior = posterior_payload['posterior']
-    
-    # Look for alpha_wet parameter (could have different names)
+
+    # Load wet data
+    wet_df = pd.read_csv(wet_data_path)
+
+    if 'vwc' not in wet_df.columns:
+        raise ValueError("wet_data CSV must contain a 'vwc' column")
+
+    # --------------------------------------------------------------------------------------------------
+    # Helpers
+    # --------------------------------------------------------------------------------------------------
+    def _extract_mean_sd(site_data, default_sd=0.05):
+        """
+        Accept either:
+        - dict with {'mean', 'sd'}
+        - tensor of samples
+        - tensor/vector of deterministic values
+        Returns numpy mean, numpy sd
+        """
+        if isinstance(site_data, dict):
+            if 'mean' not in site_data:
+                raise ValueError(f"Posterior dict missing 'mean'. Keys: {list(site_data.keys())}")
+
+            mean_val = site_data['mean']
+            sd_val = site_data.get('sd', None)
+
+            if torch.is_tensor(mean_val):
+                mean_val = mean_val.detach().cpu().numpy()
+
+            if sd_val is None:
+                if np.isscalar(mean_val):
+                    sd_val = float(default_sd)
+                else:
+                    sd_val = np.full(len(np.atleast_1d(mean_val)), default_sd, dtype=float)
+            else:
+                if torch.is_tensor(sd_val):
+                    sd_val = sd_val.detach().cpu().numpy()
+
+            return mean_val, sd_val
+
+        # Tensor / array-like case
+        if torch.is_tensor(site_data):
+            arr = site_data.detach().cpu()
+            if arr.ndim == 0:
+                return float(arr.item()), float(default_sd)
+            elif arr.ndim == 1:
+                return arr.numpy(), np.full(arr.numel(), default_sd, dtype=float)
+            else:
+                return arr.mean(dim=0).numpy(), arr.std(dim=0).numpy()
+
+        arr = np.asarray(site_data)
+        if arr.ndim == 0:
+            return float(arr.item()), float(default_sd)
+        elif arr.ndim == 1:
+            return arr, np.full(arr.size, default_sd, dtype=float)
+        else:
+            return arr.mean(axis=0), arr.std(axis=0)
+
+    def _to_1d_numpy(x):
+        if torch.is_tensor(x):
+            x = x.detach().cpu().numpy()
+        x = np.asarray(x)
+        return np.ravel(x)
+
+    # --------------------------------------------------------------------------------------------------
+    # 1) Preferred path: use alpha_wet_mapped if available
+    # --------------------------------------------------------------------------------------------------
+    if 'alpha_wet_mapped' in posterior:
+        if verbose:
+            print("[CSV-GEN] Found 'alpha_wet_mapped' in posterior. Trying per-observation export.")
+
+        mapped_mean, mapped_sd = _extract_mean_sd(posterior['alpha_wet_mapped'], default_sd=0.05)
+        mapped_mean = _to_1d_numpy(mapped_mean)
+        mapped_sd = _to_1d_numpy(mapped_sd)
+
+        if len(mapped_mean) == len(wet_df):
+            if len(mapped_sd) == 1:
+                mapped_sd = np.full(len(wet_df), float(mapped_sd[0]), dtype=float)
+            elif len(mapped_sd) != len(wet_df):
+                mapped_sd = np.full(len(wet_df), 0.05, dtype=float)
+
+            output_df = wet_df.copy()
+            output_df['alpha_wet'] = mapped_mean
+            output_df['alpha_wet_std'] = mapped_sd
+
+            # Keep only relevant columns if present
+            preferred_cols = ['vwc', 'distance', 'power_dbm', 'tag_pair', 'alpha_wet', 'alpha_wet_std']
+            keep_cols = [c for c in preferred_cols if c in output_df.columns]
+            if 'alpha_wet' not in keep_cols:
+                keep_cols.append('alpha_wet')
+            if 'alpha_wet_std' not in keep_cols:
+                keep_cols.append('alpha_wet_std')
+            if 'vwc' not in keep_cols:
+                keep_cols.insert(0, 'vwc')
+
+            output_df = output_df[keep_cols]
+            output_df['method'] = 'differential_regression'
+            output_df['source'] = 'stage2_differential_mapped'
+
+            output_csv_path.parent.mkdir(parents=True, exist_ok=True)
+            output_df.to_csv(output_csv_path, index=False)
+
+            if verbose:
+                print(f"[CSV-GEN] Saved per-observation alpha_wet CSV to: {output_csv_path}")
+                print(f"[CSV-GEN] Generated {len(output_df)} rows")
+                print(output_df.head())
+
+            return output_df
+
+        else:
+            if verbose:
+                print(f"[CSV-GEN] 'alpha_wet_mapped' length ({len(mapped_mean)}) does not match wet data length ({len(wet_df)}). Falling back.")
+
+    # --------------------------------------------------------------------------------------------------
+    # 2) Fallback: use alpha_wet per VWC level and map back to each row
+    # --------------------------------------------------------------------------------------------------
     alpha_wet_key = None
-    for key in ['alpha_wet', 'alpha_wet_mapped', 'delta_alpha_per_vwc', 'delta_alpha']:
+    for key in ['alpha_wet', 'delta_alpha_per_vwc', 'delta_alpha']:
         if key in posterior:
             alpha_wet_key = key
             break
-    
+
     if alpha_wet_key is None:
-        raise ValueError(f"No alpha_wet parameter found. Available keys: {list(posterior.keys())}")
-    
-    alpha_wet_data = posterior[alpha_wet_key]
-    
+        raise ValueError(f"No alpha_wet-like parameter found. Available keys: {list(posterior.keys())}")
+
     if verbose:
-        print(f"[CSV-GEN] Found alpha_wet parameter: {alpha_wet_key}")
-        print(f"[CSV-GEN] Alpha_wet shape: {alpha_wet_data.get('mean', 'N/A')}")
-    
-    # Handle different formats
-    if isinstance(alpha_wet_data, dict):
-        if 'mean' in alpha_wet_data and 'sd' in alpha_wet_data:
-            alpha_mean = alpha_wet_data['mean']
-            alpha_std = alpha_wet_data['sd']
-        else:
-            raise ValueError(f"Unexpected alpha_wet format: {alpha_wet_data.keys()}")
-    else:
-        # If it's a tensor, assume it's samples
-        alpha_mean = torch.mean(alpha_wet_data, dim=0) if alpha_wet_data.ndim > 1 else alpha_wet_data
-        alpha_std = torch.std(alpha_wet_data, dim=0) if alpha_wet_data.ndim > 1 else torch.tensor(0.1)
-    
-    # Convert to scalars if needed
-    if torch.is_tensor(alpha_mean):
-        if alpha_mean.numel() == 1:
-            alpha_mean = float(alpha_mean.item())
-        else:
-            alpha_mean = alpha_mean.detach().cpu().numpy()
-    
-    if torch.is_tensor(alpha_std):
-        if alpha_std.numel() == 1:
-            alpha_std = float(alpha_std.item())
-        else:
-            alpha_std = alpha_std.detach().cpu().numpy()
-    
-    # Get unique VWC levels from wet data
-    vwc_levels = sorted(wet_df['vwc'].unique())
-    
+        print(f"[CSV-GEN] Using fallback parameter: {alpha_wet_key}")
+
+    alpha_mean, alpha_sd = _extract_mean_sd(posterior[alpha_wet_key], default_sd=0.05)
+    alpha_mean = _to_1d_numpy(alpha_mean)
+    alpha_sd = _to_1d_numpy(alpha_sd)
+
+    vwc_levels = np.sort(wet_df['vwc'].unique())
+
     if verbose:
-        print(f"[CSV-GEN] VWC levels found: {vwc_levels}")
-        print(f"[CSV-GEN] Alpha_wet mean: {alpha_mean}")
-        print(f"[CSV-GEN] Alpha_wet std: {alpha_std}")
-    
-    # Create output DataFrame
-    if isinstance(alpha_mean, (list, np.ndarray)) and len(alpha_mean) == len(vwc_levels):
-        # We have one alpha_wet per VWC level (ideal case)
-        output_df = pd.DataFrame({
-            'vwc': vwc_levels,
-            'alpha_wet': alpha_mean,
-            'alpha_wet_std': alpha_std if isinstance(alpha_std, (list, np.ndarray)) else [alpha_std] * len(vwc_levels)
-        })
-    else:
-        # We have a single alpha_wet estimate - replicate for each VWC level
-        # This happens when the model estimates one global alpha_wet
+        print(f"[CSV-GEN] Unique VWC levels in wet data: {vwc_levels.tolist()}")
+        print(f"[CSV-GEN] alpha_mean length: {len(alpha_mean)}")
+        print(f"[CSV-GEN] alpha_sd length: {len(alpha_sd)}")
+
+    # Case A: one alpha per unique VWC level -> map to each row by VWC
+    if len(alpha_mean) == len(vwc_levels):
+        if len(alpha_sd) == 1:
+            alpha_sd = np.full(len(vwc_levels), float(alpha_sd[0]), dtype=float)
+        elif len(alpha_sd) != len(vwc_levels):
+            alpha_sd = np.full(len(vwc_levels), 0.05, dtype=float)
+
+        alpha_map = {float(v): float(a) for v, a in zip(vwc_levels, alpha_mean)}
+        alpha_sd_map = {float(v): float(s) for v, s in zip(vwc_levels, alpha_sd)}
+
+        output_df = wet_df.copy()
+        output_df['alpha_wet'] = output_df['vwc'].map(alpha_map)
+        output_df['alpha_wet_std'] = output_df['vwc'].map(alpha_sd_map)
+
+        preferred_cols = ['vwc', 'distance', 'power_dbm', 'tag_pair', 'alpha_wet', 'alpha_wet_std']
+        keep_cols = [c for c in preferred_cols if c in output_df.columns]
+        if 'alpha_wet' not in keep_cols:
+            keep_cols.append('alpha_wet')
+        if 'alpha_wet_std' not in keep_cols:
+            keep_cols.append('alpha_wet_std')
+        if 'vwc' not in keep_cols:
+            keep_cols.insert(0, 'vwc')
+
+        output_df = output_df[keep_cols]
+        output_df['method'] = 'differential_regression'
+        output_df['source'] = 'stage2_differential_vwc_mapped'
+
+        output_csv_path.parent.mkdir(parents=True, exist_ok=True)
+        output_df.to_csv(output_csv_path, index=False)
+
         if verbose:
-            print(f"[CSV-GEN] Using single alpha_wet estimate for all VWC levels")
-        
+            print(f"[CSV-GEN] Saved per-row VWC-mapped alpha_wet CSV to: {output_csv_path}")
+            print(f"[CSV-GEN] Generated {len(output_df)} rows")
+            print(output_df.head())
+
+        return output_df
+
+    # Case B: single global alpha_wet -> replicate to all rows
+    elif len(alpha_mean) == 1:
+        global_mean = float(alpha_mean[0])
+        global_sd = float(alpha_sd[0]) if len(alpha_sd) > 0 else 0.05
+
+        output_df = wet_df.copy()
+        output_df['alpha_wet'] = global_mean
+        output_df['alpha_wet_std'] = global_sd
+
+        preferred_cols = ['vwc', 'distance', 'power_dbm', 'tag_pair', 'alpha_wet', 'alpha_wet_std']
+        keep_cols = [c for c in preferred_cols if c in output_df.columns]
+        if 'alpha_wet' not in keep_cols:
+            keep_cols.append('alpha_wet')
+        if 'alpha_wet_std' not in keep_cols:
+            keep_cols.append('alpha_wet_std')
+        if 'vwc' not in keep_cols:
+            keep_cols.insert(0, 'vwc')
+
+        output_df = output_df[keep_cols]
+        output_df['method'] = 'differential_regression'
+        output_df['source'] = 'stage2_differential_global'
+
+        output_csv_path.parent.mkdir(parents=True, exist_ok=True)
+        output_df.to_csv(output_csv_path, index=False)
+
+        if verbose:
+            print(f"[CSV-GEN] Saved global alpha_wet CSV to: {output_csv_path}")
+            print(f"[CSV-GEN] Generated {len(output_df)} rows")
+            print(output_df.head())
+
+        return output_df
+
+    # Case C: incompatible shape -> fall back to grouped-per-VWC CSV
+    else:
+        if verbose:
+            print("[CSV-GEN] Could not map alpha_wet cleanly to rows. Falling back to grouped-per-VWC CSV.")
+
+        n = min(len(vwc_levels), len(alpha_mean))
+        alpha_sd_fallback = alpha_sd
+        if len(alpha_sd_fallback) == 1:
+            alpha_sd_fallback = np.full(n, float(alpha_sd_fallback[0]), dtype=float)
+        elif len(alpha_sd_fallback) < n:
+            alpha_sd_fallback = np.pad(alpha_sd_fallback, (0, n - len(alpha_sd_fallback)), constant_values=0.05)
+        else:
+            alpha_sd_fallback = alpha_sd_fallback[:n]
+
         output_df = pd.DataFrame({
-            'vwc': vwc_levels,
-            'alpha_wet': [alpha_mean] * len(vwc_levels),
-            'alpha_wet_std': [alpha_std] * len(vwc_levels)
+            'vwc': vwc_levels[:n],
+            'alpha_wet': alpha_mean[:n],
+            'alpha_wet_std': alpha_sd_fallback[:n],
+            'method': 'differential_regression',
+            'source': 'stage2_differential_grouped_fallback'
         })
-    
-    # Add metadata columns (optional but helpful)
-    output_df['method'] = 'differential_regression'
-    output_df['source'] = 'stage2_differential'
-    
-    # Save CSV
-    output_csv_path.parent.mkdir(parents=True, exist_ok=True)
-    output_df.to_csv(output_csv_path, index=False)
-    
-    if verbose:
-        print(f"[CSV-GEN] Saved alpha_wet CSV to: {output_csv_path}")
-        print(f"[CSV-GEN] Generated {len(output_df)} rows")
-        print(f"[CSV-GEN] Sample data:")
-        print(output_df.head())
-    
-    return output_df
+
+        output_csv_path.parent.mkdir(parents=True, exist_ok=True)
+        output_df.to_csv(output_csv_path, index=False)
+
+        if verbose:
+            print(f"[CSV-GEN] Saved grouped fallback CSV to: {output_csv_path}")
+            print(f"[CSV-GEN] Generated {len(output_df)} rows")
+            print(output_df.head())
+
+        return output_df
 # =================================================================================================================================== #
 # PLOTTING
 # =================================================================================================================================== #

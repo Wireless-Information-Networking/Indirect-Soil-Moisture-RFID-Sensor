@@ -1138,24 +1138,27 @@ def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.Da
         if 'vwc' in estimates_df.columns and len(estimates_df) > 0:
             logger.info(f"Found {len(estimates_df)} VWC-alpha_wet pairs in CSV", "EXTRACT")
             
-            # Aggregate by VWC levels (the CSV already has this done, but ensure consistency)
-            alpha_wet_df = estimates_df.groupby('vwc').agg({
-                'alpha_wet': 'mean',
-                'alpha_wet_std': 'mean',
-                'n_measurements': 'sum'
-            }).reset_index()
-            
-            # Add distance and power info from wet_data
-            wet_summary = wet_data.groupby('vwc').agg({
-                'distance': 'mean',
-                'power_dbm': 'first'
-            }).reset_index()
-            
-            alpha_wet_df = alpha_wet_df.merge(wet_summary, on='vwc', how='left')
-            logger.info(f"Extracted {len(alpha_wet_df)} VWC-alpha_wet pairs from CSV", "EXTRACT")
+            # Use CSV rows as-is; do NOT regroup here.
+            alpha_wet_df = estimates_df.copy()
+
+            # If distance/power are missing, enrich from wet_data using VWC-level metadata.
+            if 'distance' not in alpha_wet_df.columns or alpha_wet_df['distance'].isna().all():
+                wet_summary = wet_data.groupby('vwc').agg({
+                    'distance': 'mean',
+                    'power_dbm': 'first'
+                }).reset_index()
+
+                alpha_wet_df = alpha_wet_df.merge(
+                    wet_summary,
+                    on='vwc',
+                    how='left',
+                    suffixes=('', '_wet')
+                )
+
+            logger.info(f"Extracted {len(alpha_wet_df)} VWC-alpha_wet rows from CSV without regrouping", "EXTRACT")
             logger.info(f"VWC range: {alpha_wet_df['vwc'].min():.1f} - {alpha_wet_df['vwc'].max():.1f}%", "EXTRACT")
             logger.info(f"Alpha_wet range: {alpha_wet_df['alpha_wet'].min():.4f} - {alpha_wet_df['alpha_wet'].max():.4f} Np/m", "EXTRACT")
-            
+
             return alpha_wet_df
         else:
             logger.info(f"CSV missing 'vwc' column or empty. Available: {list(estimates_df.columns)}", "EXTRACT")

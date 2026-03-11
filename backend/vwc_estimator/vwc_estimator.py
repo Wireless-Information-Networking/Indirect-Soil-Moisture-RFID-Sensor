@@ -322,7 +322,7 @@ def run_training_scheme(svi, *, total_steps, base_lr, scheme="three_phase", verb
             print(f"[{phase_prefix}] Starting phase: {phase['name']} | steps={phase['steps']} | lr={phase['lr']:.6f}")
         
         phase_losses = _run_svi_phase(
-            svi.model, svi.guide, svi.optim, svi.loss,
+            svi,
             steps=phase["steps"], 
             lr=phase["lr"], 
             clip_norm=phase.get("clip_norm", 10.0),
@@ -347,16 +347,18 @@ def run_training_scheme(svi, *, total_steps, base_lr, scheme="three_phase", verb
         "final_loss": all_losses[-1] if all_losses else None
     }
 
-def _run_svi_phase(model_fn, guide, optim, loss_fn, *, steps, lr, clip_norm=5.0, verbose=True, phase_name="phase"):
+def _run_svi_phase(svi, *, steps, lr, clip_norm=5.0, verbose=True, phase_name="phase"):
     """Run one SVI training phase with updated optimizer."""
-    # Update optimizer learning rate
-    for param_group in optim.param_groups:
+    
+    # Update optimizer learning rate and clipping
+    for param_group in svi.optim.param_groups:
         param_group['lr'] = lr
-        param_group['clip_norm'] = clip_norm
+        if hasattr(param_group, 'clip_norm'):
+            param_group['clip_norm'] = clip_norm
     
     losses = []
     for step in range(int(steps)):
-        loss = loss_fn.step(optim, model_fn, guide)
+        loss = svi.step()
         losses.append(float(loss))
         
         if verbose and ((step % 250) == 0 or step == steps - 1):
@@ -637,22 +639,6 @@ def fit_vwc_estimator(df, *, total_steps=4000, lr=5e-3, seed=0, porosity=DEFAULT
                      training_scheme="three_phase", verbose=True):
     """
     Fit VWC estimator using Stage 2 alpha_wet estimates.
-    
-    Args:
-        df: DataFrame with columns vwc, alpha_wet, alpha_wet_std
-        total_steps: Total SVI training steps
-        lr: Base learning rate
-        seed: Random seed
-        porosity: Soil porosity φ
-        training_scheme: "single" or "three_phase"
-        verbose: Print training progress
-    
-    Returns:
-        guide: Trained variational guide
-        mapping: Model configuration
-        tensors: Input data tensors
-        train_info: Training diagnostics
-        model_closure: Model closure function
     """
     start_time = time.time()
     
@@ -664,17 +650,19 @@ def fit_vwc_estimator(df, *, total_steps=4000, lr=5e-3, seed=0, porosity=DEFAULT
     model_closure = _build_vwc_model_closure(tensors, porosity=porosity)
     
     guide = AutoNormal(model_closure)
+    optimizer = ClippedAdam({"lr": lr, "clip_norm": 10.0})
+    svi = SVI(model_closure, guide, optimizer, loss=Trace_ELBO())
     
     # Training schedule
     if training_scheme == "single":
-        schedule = [{"name": "single", "steps": int(total_steps), "lr": float(lr)}]
+        schedule = [{"name": "single", "steps": int(total_steps), "lr": float(lr), "clip_norm": 5.0}]
     elif training_scheme == "three_phase":
         schedule = default_training_scheme(total_steps)
         if lr is not None:
             schedule = [
-                {"name": "warmup",    "steps": schedule[0]["steps"], "lr": float(2.0 * lr)},
-                {"name": "main_fit",  "steps": schedule[1]["steps"], "lr": float(lr)},
-                {"name": "fine_tune", "steps": schedule[2]["steps"], "lr": float(0.4 * lr)},
+                {"name": "warmup",    "steps": schedule[0]["steps"], "lr": float(2.0 * lr), "clip_norm": 5.0},
+                {"name": "main_fit",  "steps": schedule[1]["steps"], "lr": float(lr), "clip_norm": 10.0},
+                {"name": "fine_tune", "steps": schedule[2]["steps"], "lr": float(0.4 * lr), "clip_norm": 2.0},
             ]
     
     # Training
@@ -687,17 +675,20 @@ def fit_vwc_estimator(df, *, total_steps=4000, lr=5e-3, seed=0, porosity=DEFAULT
         if verbose:
             print(f"\n[VWC-EST] Starting phase: {phase['name']} | steps={phase['steps']} | lr={phase['lr']}")
         
-        # **ADD: Get clip_norm from phase or use default**
-        clip_norm = phase.get('clip_norm', 10.0)
+        # Update optimizer for this phase
+        for param_group in svi.optim.param_groups:
+            param_group['lr'] = phase['lr']
+            param_group['clip_norm'] = phase.get('clip_norm', 10.0)
         
-        phase_losses = _run_svi_phase(
-            model_closure, guide, 
-            steps=phase["steps"], 
-            lr=phase["lr"], 
-            clip_norm=clip_norm,  # **ADD THIS PARAMETER**
-            verbose=verbose, 
-            phase_name=f"VWC-{phase['name']}"
-        )
+        phase_losses = []
+        for step in range(int(phase['steps'])):
+            loss = svi.step()
+            phase_losses.append(float(loss))
+            
+            if verbose and ((step % 250) == 0 or step == phase['steps'] - 1):
+                window = min(100, len(phase_losses))
+                avg_loss = float(np.mean(phase_losses[-window:]))
+                print(f"[VWC-{phase['name']}] step {step+1:>5d}/{phase['steps']:<5d} | ELBO: {loss:>12.3f} | Avg(100): {avg_loss:>12.3f}")
         
         all_losses.extend(phase_losses)
         phase_ranges.append({
@@ -1781,7 +1772,7 @@ def main():
         power_loss = results['power']['svi']['metrics']['final_loss']
         sigmoid_loss = results['sigmoid']['svi']['metrics']['final_loss']
         
-        best_model = "power" if power_loss < sigmoid_loss else "sigmoid"
+        best_model = args.model if args.model != "both" else ("power" if results.get("power", {}).get("svi", {}).get("metrics", {}).get("final_loss", float('inf')) < results.get("sigmoid", {}).get("svi", {}).get("metrics", {}).get("final_loss", float('inf')) else "sigmoid")
         
         if verbose:
             print(f"\n{'='*50}")

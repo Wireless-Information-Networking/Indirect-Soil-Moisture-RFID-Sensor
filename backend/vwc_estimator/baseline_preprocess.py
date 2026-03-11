@@ -9,16 +9,16 @@ sys.path.insert(0, str(project_root))
 from backend.feature_engineering import data_manager as dm
 
 def prepare_baseline_data():
-
     raw_df = dm.load_measurements(
         r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/02-Distance-Soil", 
         False
     )
     raw_df = pd.concat([raw_df], ignore_index=True)
 
-    raw_df = raw_df[np.abs(raw_df['power_dbm'] - 29.0) < 0.1].copy()
+    # Slightly more lenient power filtering
+    raw_df = raw_df[np.abs(raw_df['power_dbm'] - 29.0) < 0.15].copy()
     
-    # Far-field filtering
+    # Far-field filtering (keep same)
     D_ant = 0.2591
     f_center = ((865.7 + 867.5)/2) * 1000000
     c = 3e8
@@ -28,11 +28,11 @@ def prepare_baseline_data():
     
     # Filter for target tag
     TAG_ID = "000833b2ddd9014000000000"
-    BIN_D = 0.1
+    BIN_D = 0.0005  # CHANGE: Much finer binning (0.5mm instead of 1mm)
     df0 = raw_df[raw_df["EPC"] == TAG_ID].copy()
     df0["distance_bin"] = (df0["distance"] / BIN_D).round() * BIN_D
     
-    # Aggregate measurements
+    # CHANGE: Keep frequencies separate instead of aggregating
     df = (df0
         .groupby(["distance_bin", "antenna", "EPC", "power_dbm", "frequencyMHz"])
         .agg(
@@ -47,21 +47,25 @@ def prepare_baseline_data():
     
     df["rssi"] = df["rssi_mean"]
     df["rssi_sem"] = df["rssi_std"] / np.sqrt(df["n"].clip(lower=1))
-    df = df[df["n"] >= 2].reset_index(drop=True)
     
+    # CHANGE: Allow single measurements
+    df = df[df["n"] >= 1].reset_index(drop=True)
+    
+    # CHANGE: Better handling for single measurements
     SEM_FLOOR_DB = 0.5
-    df["sigma_obs_emp"] = (df["rssi_sem"].fillna(SEM_FLOOR_DB).clip(lower=SEM_FLOOR_DB))
+    df["sigma_obs_emp"] = df["rssi_sem"].fillna(SEM_FLOOR_DB).clip(lower=SEM_FLOOR_DB)
     
-    # Add required columns for baseline_regression.py
-    df['depth'] = 0.0  # Dry soil - this is the key addition!
+    # For single measurements, use a reasonable default uncertainty
+    df.loc[df["n"] == 1, "sigma_obs_emp"] = 1.0
     
-    # Filter for antenna 2
+    # Add required columns
+    df['depth'] = 0.0
+    
+    # Filter for antenna 2 (or expand this)
     df_ant2 = df[df['antenna'] == 2].reset_index(drop=True)
     
     return df_ant2
 
-
-# ...existing code...
 
 def split_and_save_data(df, base_name, train_ratio=0.9, seed=42, group_cols=None):
     """Split data into train/test and save both."""

@@ -1099,8 +1099,19 @@ def generate_pipeline_summary(config: PipelineConfig, logger: PipelineLogger):
     if comparison.get("vwc_performance"):
         perf = comparison["vwc_performance"]
         logger.info("=== VWC ESTIMATION COMPARISON ===", "SUMMARY")
-        logger.info(f"Regular Model    - RMSE: {perf.get('regular_rmse', 'N/A'):.4f}, R²: {perf.get('regular_r2', 'N/A'):.3f}", "SUMMARY")
-        logger.info(f"Differential Model - RMSE: {perf.get('differential_rmse', 'N/A'):.4f}, R²: {perf.get('differential_r2', 'N/A'):.3f}", "SUMMARY")
+        def _fmt_metric(x, fmt):
+            return format(x, fmt) if isinstance(x, (int, float)) and x is not None else "N/A"
+
+        logger.info(
+            f"Regular Model    - RMSE: {_fmt_metric(perf.get('regular_rmse'), '.4f')}, "
+            f"R²: {_fmt_metric(perf.get('regular_r2'), '.3f')}",
+            "SUMMARY"
+        )
+        logger.info(
+            f"Differential Model - RMSE: {_fmt_metric(perf.get('differential_rmse'), '.4f')}, "
+            f"R²: {_fmt_metric(perf.get('differential_r2'), '.3f')}",
+            "SUMMARY"
+        )
         if comparison.get("better_model") != "tie":
             logger.info(f"Best Model: {comparison.get('better_model', 'unknown')} (RMSE improvement: {comparison.get('rmse_improvement', 0):.4f})", "SUMMARY")
     

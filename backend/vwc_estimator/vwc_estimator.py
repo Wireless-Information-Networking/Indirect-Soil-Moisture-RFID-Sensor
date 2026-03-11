@@ -215,7 +215,60 @@ def model_vwc_attenuation_unconditioned(vwc_obs, alpha_wet_obs, alpha_wet_std, *
         alpha_wet_synthetic = pyro.sample("alpha_wet_obs", dist.Normal(alpha_wet_pred, alpha_wet_std))
         
         return alpha_wet_synthetic
+    
 
+def delta_alpha_vwc_model_quadratic(vwc_fraction, a0, a1, a2, porosity=DEFAULT_POROSITY):
+    """
+    Experimental quadratic model in normalized saturation:
+        alpha_wet = a0 + a1*s + a2*s^2
+    where s = VWC / porosity
+
+    This is an empirical diagnostic model, not the main physical model.
+    """
+    s = (vwc_fraction / porosity).clamp(min=0.0, max=1.0)
+    alpha = a0 + a1 * s + a2 * s**2
+    return alpha
+
+
+def model_vwc_attenuation_quadratic(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
+    """
+    Experimental quadratic Bayesian model:
+        alpha_wet = a0 + a1*s + a2*s^2
+    """
+    N = len(vwc_obs)
+
+    a0 = pyro.sample("a0", dist.Normal(torch.tensor(0.0), torch.tensor(2.0)))
+    a1 = pyro.sample("a1", dist.Normal(torch.tensor(10.0), torch.tensor(10.0)))
+    a2 = pyro.sample("a2", dist.Normal(torch.tensor(0.0), torch.tensor(10.0)))
+
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.2)))
+
+    with pyro.plate("data_plate", N):
+        vwc_fractional = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
+        alpha_wet_pred = delta_alpha_vwc_model_quadratic(vwc_fractional, a0, a1, a2, porosity)
+
+        total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2)
+        pyro.sample("alpha_wet", dist.Normal(alpha_wet_pred, total_std), obs=alpha_wet_obs)
+
+
+def model_vwc_attenuation_quadratic_unconditioned(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
+    N = len(vwc_obs)
+
+    a0 = pyro.sample("a0", dist.Normal(torch.tensor(0.0), torch.tensor(2.0)))
+    a1 = pyro.sample("a1", dist.Normal(torch.tensor(10.0), torch.tensor(10.0)))
+    a2 = pyro.sample("a2", dist.Normal(torch.tensor(0.0), torch.tensor(10.0)))
+
+    with pyro.plate("data_plate", N):
+        vwc_fractional = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
+        alpha_wet_pred = delta_alpha_vwc_model_quadratic(vwc_fractional, a0, a1, a2, porosity)
+        alpha_wet_synth = pyro.sample("alpha_wet_obs", dist.Normal(alpha_wet_pred, alpha_wet_std))
+        return alpha_wet_synth
+
+def _build_vwc_model_closure_quadratic(tensors, *, porosity=DEFAULT_POROSITY):
+    vwc_obs, alpha_wet_obs, alpha_wet_std, saturation_ratio = tensors
+    def _model():
+        return model_vwc_attenuation_quadratic(vwc_obs, alpha_wet_obs, alpha_wet_std, porosity=porosity)
+    return _model
 # =================================================================================================================================== #
 # TRAINING FUNCTIONS
 # =================================================================================================================================== #
@@ -993,10 +1046,8 @@ def _parse_args():
     p.add_argument("--mcmc_warmup", type=int, default=800)
     p.add_argument("--mcmc_chains", type=int, default=2)
     p.add_argument("--mcmc_tree_depth", type=int, default=10)
-
-    # **ADD: Model selection**
-    p.add_argument("--model", choices=["power", "sigmoid", "both"], default="power",
-                   help="Model type: power-law, sigmoid, or compare both")
+    
+    p.add_argument("--model", choices=["power", "sigmoid", "quadratic", "both"], default="power", help="Model type: power-law, sigmoid, or compare both")
     
     # Plotting
     p.add_argument("--skip_plots", action="store_true", help="Skip figure generation")
@@ -1270,7 +1321,73 @@ def main():
             print(f"[SIGMOID] SVI VWC RMSE: {metrics_sigmoid_svi['rmse']:.3f}%")
             if metrics_sigmoid_mcmc:
                 print(f"[SIGMOID] MCMC VWC RMSE: {metrics_sigmoid_mcmc['rmse']:.3f}%")
-    
+
+    if args.model in ["quadratic", "both"]:
+        print("\n" + "="*50)
+        print("TRAINING QUADRATIC MODEL")
+        print("="*50)
+
+        model_closure_quadratic = _build_vwc_model_closure_quadratic(tensors, porosity=args.porosity)
+
+        guide_quadratic = AutoNormal(model_closure_quadratic)
+        optimizer_quadratic = ClippedAdam({"lr": args.lr})
+        svi_quadratic = SVI(model_closure_quadratic, guide_quadratic, optimizer_quadratic, loss=Trace_ELBO())
+
+        losses_quadratic = []
+        for step in range(args.steps):
+            loss = svi_quadratic.step()
+            losses_quadratic.append(loss)
+            if verbose and (step + 1) % max(1, args.steps // 10) == 0:
+                print(f"[QUADRATIC-SVI] Step {step+1}/{args.steps}, Loss: {loss:.4f}")
+
+        predictive_quadratic = Predictive(
+            model_closure_quadratic,
+            guide=guide_quadratic,
+            num_samples=args.prediction_samples,
+            return_sites=["a0", "a1", "a2"]
+        )
+        posterior_draws_quadratic = predictive_quadratic()
+
+        a0_samples = posterior_draws_quadratic["a0"].detach().cpu()
+        a1_samples = posterior_draws_quadratic["a1"].detach().cpu()
+        a2_samples = posterior_draws_quadratic["a2"].detach().cpu()
+
+        vwc_fractional = vwc_true_pct / 100.0
+        s = (vwc_fractional / args.porosity).clamp(min=0.0, max=1.0)
+
+        alpha_pred_samples = (
+            a0_samples.reshape(-1, 1)
+            + a1_samples.reshape(-1, 1) * s.reshape(1, -1)
+            + a2_samples.reshape(-1, 1) * s.reshape(1, -1)**2
+        )
+
+        alpha_pred_mean = alpha_pred_samples.mean(dim=0)
+        alpha_pred_lower = torch.quantile(alpha_pred_samples, 0.05, dim=0)
+        alpha_pred_upper = torch.quantile(alpha_pred_samples, 0.95, dim=0)
+
+        metrics_quadratic_svi = {
+            "mae_alpha": float(torch.mean(torch.abs(alpha_pred_mean - alpha_wet_obs))),
+            "rmse_alpha": float(torch.sqrt(torch.mean((alpha_pred_mean - alpha_wet_obs)**2))),
+            "mean_ci90_width_alpha": float(torch.mean(alpha_pred_upper - alpha_pred_lower)),
+            "final_loss": losses_quadratic[-1] if losses_quadratic else None
+        }
+
+        print(f"[QUADRATIC] SVI alpha RMSE: {metrics_quadratic_svi['rmse_alpha']:.3f}")
+
+        results["quadratic"] = {
+            "svi": {
+                "posterior_draws": {
+                    "a0_samples": a0_samples,
+                    "a1_samples": a1_samples,
+                    "a2_samples": a2_samples,
+                },
+                "alpha_pred": alpha_pred_mean,
+                "alpha_pred_lower": alpha_pred_lower,
+                "alpha_pred_upper": alpha_pred_upper,
+                "metrics": metrics_quadratic_svi,
+            }
+        }
+        
     # **MODEL COMPARISON & SELECTION**
     if args.model == "both":
         power_loss = results['power']['svi']['metrics']['final_loss']

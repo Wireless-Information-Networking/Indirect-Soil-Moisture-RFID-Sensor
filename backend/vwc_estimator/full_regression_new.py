@@ -832,67 +832,50 @@ def save_json(path, payload):
     with open(path,'w',encoding='utf-8') as f: json.dump(_tensor_to_jsonable(payload), f, indent=2, ensure_ascii=False)
 
 def export_delta_alpha_outputs(path_csv, ppc, mapping):
-    """Export delta_alpha estimates grouped by VWC levels."""
-    df_list = []
-    
+    """
+    Export per-measurement delta_alpha estimates.
+
+    IMPORTANT:
+    - Do NOT group by VWC here.
+    - Keep one row per measurement so Stage 3 sees all available rows.
+    """
     vwc_obs = ppc['meta']['vwc_obs']
-    delta_alpha_samples = ppc['delta_alpha_direct']  # [n_posterior, n_measurements]
-    
+    delta_alpha_samples = ppc['delta_alpha_direct']  # expected shape: [n_posterior, n_measurements]
+
     # Convert to numpy
     vwc_vals = vwc_obs.detach().cpu().numpy()
     delta_samples = delta_alpha_samples.detach().cpu().numpy()
-    
+
     print(f"[DEBUG] VWC values shape: {vwc_vals.shape}")
     print(f"[DEBUG] Delta samples shape: {delta_samples.shape}")
     print(f"[DEBUG] VWC range: {vwc_vals.min():.2f} - {vwc_vals.max():.2f}")
     print(f"[DEBUG] Unique VWC values: {sorted(np.unique(vwc_vals))}")
-    
+
     # Ensure shapes match
     if len(vwc_vals) != delta_samples.shape[1]:
         min_len = min(len(vwc_vals), delta_samples.shape[1])
         print(f"[WARNING] Shape mismatch. Truncating to {min_len}")
         vwc_vals = vwc_vals[:min_len]
         delta_samples = delta_samples[:, :min_len]
-    
-    # Group by VWC levels (use 0.1% tolerance for floating point)
-    unique_vwc = np.unique(np.round(vwc_vals, 1))
-    
-    for vwc_level in unique_vwc:
-        # Find indices for this VWC level with tolerance
-        vwc_indices = np.where(np.abs(vwc_vals - vwc_level) < 0.05)[0]
-        
-        if len(vwc_indices) == 0:
-            print(f"[WARNING] No measurements found for VWC level {vwc_level}")
-            continue
-            
-        # Extract samples for this VWC level
-        vwc_delta_samples = delta_samples[:, vwc_indices]  # [n_posterior, n_vwc_measurements]
-        
-        # Calculate statistics across measurements at this VWC level
-        mean_per_measurement = np.mean(vwc_delta_samples, axis=0)
-        std_per_measurement = np.std(vwc_delta_samples, axis=0)
-        
-        # Average across measurements at the same VWC level
-        overall_mean = np.mean(mean_per_measurement)
-        overall_std = np.sqrt(np.mean(std_per_measurement**2))  # RMS of uncertainties
-        
-        df_list.append({
-            'vwc': float(vwc_level),  # FIXED: Use 'vwc' not 'vwc_obs'
-            'alpha_wet': overall_mean,
-            'alpha_wet_std': overall_std,
-            'n_measurements': len(vwc_indices)
-        })
-        
-        print(f"[INFO] VWC {vwc_level:.1f}%: alpha_wet = {overall_mean:.6f} ± {overall_std:.6f} (n={len(vwc_indices)})")
-    
-    if df_list:
-        df_out = pd.DataFrame(df_list)
-        df_out.to_csv(path_csv, index=False)
-        print(f"[INFO] Exported delta_alpha estimates to {path_csv}")
-        return df_out
-    else:
-        print("[WARNING] No valid delta_alpha estimates to export")
-        return pd.DataFrame()
+
+    # Per-measurement mean/std across posterior samples
+    alpha_mean = np.mean(delta_samples, axis=0)
+    alpha_std = np.std(delta_samples, axis=0)
+
+    df_out = pd.DataFrame({
+        'vwc': vwc_vals.astype(float),
+        'alpha_wet': alpha_mean.astype(float),
+        'alpha_wet_std': alpha_std.astype(float),
+    })
+
+    # Optional: add index for traceability
+    df_out['measurement_id'] = np.arange(len(df_out))
+
+    df_out.to_csv(path_csv, index=False)
+    print(f"[INFO] Exported per-measurement delta_alpha estimates to {path_csv}")
+    print(f"[INFO] Exported {len(df_out)} rows (NOT grouped by VWC)")
+
+    return df_out
 
 # ------------------------------ PLOTTING HELPERS ------------------------------ #
 def _savefig(path, dpi=600):

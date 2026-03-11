@@ -1,0 +1,120 @@
+{
+  "pipeline_info": {
+    "version": "1.0.0",
+    "timestamp": "2026-03-11T22:07:06.939272",
+    "seed": 42,
+    "train_split": 0.9
+  },
+  "configuration": {
+    "baseline_steps": 10000,
+    "full_steps": 10000,
+    "differential_steps": 6000,
+    "vwc_steps": 4000,
+    "learning_rate": 0.004,
+    "mcmc_enabled": true,
+    "mcmc_samples": 2000
+  },
+  "results": {
+    "baseline": {
+      "completed": false,
+      "error": "Results file not found"
+    },
+    "full_regression": {
+      "completed": false,
+      "error": "Results file not found"
+    },
+    "regular_vwc": {
+      "completed": false,
+      "error": "Results file not found"
+    },
+    "regular_test": {
+      "completed": false,
+      "error": "Results file not found"
+    },
+    "differential_dry": {
+      "completed": true,
+      "file": "pipeline_results_diff/differential_model/01_dry_stage/run_summary_stage1.json",
+      "svi_metrics": {
+        "MAE": 1.3916131258010864,
+        "RMSE": 1.8775155544281006,
+        "R2": -0.001278996467590332,
+        "PICP_50": 0.025510204081632654,
+        "PICP_80": 0.15816326530612246,
+        "PICP_90": 0.17857142857142858,
+        "PICP_95": 0.19387755102040816,
+        "Width_50": 0.1740693897008896,
+        "Width_80": 0.3205537497997284,
+        "Width_90": 0.3996400535106659,
+        "Width_95": 0.48644545674324036,
+        "n_samples": 196,
+        "n_posterior_samples": 1000
+      },
+      "mcmc_metrics": {
+        "MAE": 1.4018735885620117,
+        "RMSE": 1.8763164281845093,
+        "R2": -4.76837158203125e-07,
+        "PICP_50": 0.02040816326530612,
+        "PICP_80": 0.05612244897959184,
+        "PICP_90": 0.07653061224489796,
+        "PICP_95": 0.19387755102040816,
+        "Width_50": 0.1660633087158203,
+        "Width_80": 0.31632232666015625,
+        "Width_90": 0.4123077392578125,
+        "Width_95": 0.48713210225105286,
+        "n_samples": 196,
+        "n_posterior_samples": 4000
+      }
+    },
+    "differential_wet": {
+      "completed": true,
+      "file": "pipeline_results_diff/differential_model/02_wet_stage/run_summary_stage2.json",
+      "svi_metrics": {
+        "MAE": 11.155614852905273,
+        "RMSE": 12.715664863586426,
+        "R2": -3.2022595405578613,
+        "PICP_50": 0.0018450184501845018,
+        "PICP_80": 0.005535055350553505,
+        "PICP_90": 0.005535055350553505,
+        "PICP_95": 0.005535055350553505,
+        "Width_50": 0.15459950268268585,
+        "Width_80": 0.29982250928878784,
+        "Width_90": 0.38515329360961914,
+        "Width_95": 0.4650023281574249,
+        "n_samples": 542,
+        "n_posterior_samples": 1000
+      },
+      "mcmc_metrics": {
+        "MAE": 11.192135032536525,
+        "RMSE": 12.74839776320044,
+        "R2": -3.2239223120752607,
+        "PICP_50": 0.0018450184501845018,
+        "PICP_80": 0.0036900369003690036,
+        "PICP_90": 0.005535055350553505,
+        "PICP_95": 0.005535055350553505,
+        "Width_50": 0.16325233964160066,
+        "Width_80": 0.30104321396319816,
+        "Width_90": 0.38329955631634205,
+        "Width_95": 0.45026647972121664,
+        "n_samples": 542,
+        "n_posterior_samples": 4000
+      }
+    },
+    "differential_vwc": {
+      "completed": false,
+      "error": "Results file not found"
+    },
+    "differential_test": {
+      "completed": true,
+      "file": "pipeline_results_diff/differential_model/03_vwc_estimator/test_evaluation.json",
+      "test_summary": {
+        "total_test_samples": 127,
+        "diff_dry_rmse": 1.3726314420516188,
+        "diff_wet_rmse": 9.791262392294401,
+        "vwc_test_rmse": 0.1158270346034049,
+        "vwc_test_mae": 0.09805320896610685,
+        "vwc_test_r2": -5.066544164551799
+      }
+    }
+  },
+  "comparison": {}
+}

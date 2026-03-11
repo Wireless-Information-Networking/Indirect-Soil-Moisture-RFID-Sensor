@@ -67,12 +67,15 @@ def make_differential_tensors_wet(df):
     delta_rssi = torch.tensor(df["delta_rssi"].values, dtype=torch.float32)
     depth_diff = torch.tensor(df["depth_diff"].values, dtype=torch.float32)
     vwc_obs = torch.tensor(df["vwc"].values, dtype=torch.float32).clamp_min(0.0)
-    
+    distance_obs = None
+    if "distance" in df.columns:
+        distance_obs = torch.tensor(df["distance"].values, dtype=torch.float32)
+
     sigma_diff_emp = None
     if "sigma_diff_emp" in df.columns:
         sigma_diff_emp = torch.tensor(df["sigma_diff_emp"].values, dtype=torch.float32).clamp_min(1e-4)
-    
-    return delta_rssi, depth_diff, vwc_obs, sigma_diff_emp
+
+    return delta_rssi, depth_diff, vwc_obs, sigma_diff_emp, distance_obs
 
 # =================================================================================================================================== #
 # STAGE 1: DRY SOIL MODEL
@@ -157,50 +160,45 @@ def _sample_seq_positive(name, fallback_scale, stage1_payload):
 
     return pyro.sample(name, dist.LogNormal(mu_log, sigma_log))
 
-def model_differential_stage2_wet(delta_rssi, depth_diff, vwc_obs, sigma_diff_emp=None, *,
-                                 stage1_posterior, 
-                                 rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, 
+def model_differential_stage2_wet(delta_rssi, depth_diff, vwc_obs, sigma_diff_emp=None, distance_obs=None, *,
+                                 stage1_posterior,
+                                 porosity=0.45,
+                                 rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB,
                                  replica_M=1):
-    """Complete Stage 2 implementation"""
+    """Joint differential wet model: Stage 2 + Stage 3 merged.
+
+    The model is still trained in observation space (delta_rssi), but the moisture-induced
+    attenuation is constrained through a monotone calibration law:
+        alpha_wet(VWC) = k * (VWC/phi)^p
+    This keeps the differential path physically interpretable and avoids learning one free
+    attenuation parameter per VWC level.
+    """
     N = len(delta_rssi)
-    
+
     # Sequential priors from Stage 1
     alpha_dry = _sample_seq_positive("alpha_dry", torch.tensor(0.2), stage1_posterior)
     sigma_rx = _sample_seq_positive("sigma_rx", torch.tensor(0.5), stage1_posterior)
-    
-    # KEY: Sample one alpha_wet per unique VWC level
-    unique_vwc = torch.unique(vwc_obs)
-    n_vwc_levels = len(unique_vwc)
-    
-    # Sample alpha_wet for each VWC level
-    with pyro.plate("vwc_levels_plate", n_vwc_levels):
-        alpha_wet_levels = pyro.sample("alpha_wet", dist.HalfNormal(torch.tensor(0.2)))
-    
-    # Map VWC observations to alpha_wet values
-    alpha_wet = torch.zeros_like(vwc_obs)
-    for i, vwc_val in enumerate(unique_vwc):
-        mask = (vwc_obs == vwc_val)
-        alpha_wet[mask] = alpha_wet_levels[i]
-    
-    # Store for later extraction
+
+    # Calibration-law parameters (merged Stage 3)
+    k = pyro.sample("k", dist.LogNormal(torch.tensor(0.0), torch.tensor(0.75)))
+    p_raw = pyro.sample("p_raw", dist.Normal(torch.tensor(0.0), torch.tensor(0.5)))
+    p = 1.0 + torch.nn.functional.softplus(p_raw)
+    pyro.deterministic("p", p)
+
+    vwc_fraction = torch.where(vwc_obs.max() > 1.0, vwc_obs / 100.0, vwc_obs)
+    saturation_ratio = (vwc_fraction / float(porosity)).clamp(min=0.0, max=1.0)
+    alpha_wet = (k * torch.pow(saturation_ratio.clamp_min(EPS), p)).clamp_min(EPS)
     pyro.deterministic("alpha_wet_mapped", alpha_wet)
-    
-    # Differential noise
+
     sigma_diff_model = sigma_rx * np.sqrt(2.0)
-    
+
     with pyro.plate("data_plate", N):
-        # Total attenuation = dry + moisture-induced
         total_alpha = alpha_dry + alpha_wet
-        
-        # Physics: differential attenuation
         mu_diff = 17.372 * total_alpha * depth_diff
-        
-        # Combined noise model
         if sigma_diff_emp is not None:
             sigma_total = torch.sqrt(sigma_diff_model**2 + sigma_diff_emp**2)
         else:
             sigma_total = sigma_diff_model
-        
         pyro.sample("delta_obs", dist.Normal(mu_diff, sigma_total), obs=delta_rssi)
 
 # =================================================================================================================================== #
@@ -218,14 +216,15 @@ def _build_stage1_model_closure(tensors, *, rssi_resolution_db=DEFAULT_RSSI_RESO
         )
     return _model
 
-def _build_stage2_model_closure(tensors, *, stage1_posterior, rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1):
+def _build_stage2_model_closure(tensors, *, stage1_posterior, porosity=0.45, rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1):
     """Build closure for Stage 2 wet model."""
-    delta_rssi, depth_diff, vwc_obs, sigma_diff_emp = tensors
-    
+    delta_rssi, depth_diff, vwc_obs, sigma_diff_emp, distance_obs = tensors
+
     def _model():
         return model_differential_stage2_wet(
-            delta_rssi, depth_diff, vwc_obs, sigma_diff_emp,
+            delta_rssi, depth_diff, vwc_obs, sigma_diff_emp, distance_obs,
             stage1_posterior=stage1_posterior,
+            porosity=porosity,
             rssi_resolution_db=rssi_resolution_db,
             replica_M=replica_M
         )
@@ -332,6 +331,7 @@ def fit_differential_stage1_dry(df, *, total_steps=6000, lr=5e-3, seed=0,
     return guide, mapping, tensors, train_info, model_closure
 
 def fit_differential_stage2_wet(df, *, stage1_posterior, total_steps=6000, lr=5e-3, seed=0,
+                               porosity=0.45,
                                rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1,
                                training_scheme="three_phase", verbose=True):
     """Complete Stage 2 training"""
@@ -343,7 +343,8 @@ def fit_differential_stage2_wet(df, *, stage1_posterior, total_steps=6000, lr=5e
     # Prepare data
     tensors = make_differential_tensors_wet(df)
     model_closure = _build_stage2_model_closure(
-        tensors, stage1_posterior=stage1_posterior, 
+        tensors, stage1_posterior=stage1_posterior,
+        porosity=porosity,
         rssi_resolution_db=rssi_resolution_db, replica_M=replica_M
     )
     
@@ -393,7 +394,8 @@ def fit_differential_stage2_wet(df, *, stage1_posterior, total_steps=6000, lr=5e
     }
     
     mapping = {
-        "model": "differential_stage2_wet",
+        "model": "differential_stage2_wet_joint_calibration",
+        "porosity": float(porosity),
         "rssi_resolution_db": float(rssi_resolution_db),
         "replica_M": int(replica_M),
         "training_scheme": training_scheme
@@ -978,6 +980,7 @@ def _parse_args():
     
     # Plotting
     p.add_argument("--skip_plots", action="store_true", help="Skip figure generation")
+    p.add_argument("--porosity", type=float, default=0.45, help="Soil porosity for joint wet calibration")
     
     return p.parse_args()
 
@@ -1127,6 +1130,7 @@ def main():
             total_steps=args.steps,
             lr=args.lr,
             seed=args.seed,
+            porosity=args.porosity,
             rssi_resolution_db=args.rssi_resolution_db,
             replica_M=args.replica_M,
             training_scheme=args.training_scheme,
@@ -1140,7 +1144,7 @@ def main():
             mapping=mapping,
             model_closure=model_closure,
             num_samples=args.posterior_samples,
-            site_names=["alpha_dry", "alpha_wet", "sigma_rx", "alpha_wet_mapped"]  # FIXED: Include alpha_wet_mapped
+            site_names=["alpha_dry", "k", "p", "p_raw", "sigma_rx", "alpha_wet_mapped"]
         )
         
         if verbose:
@@ -1159,46 +1163,37 @@ def main():
         # Metrics
         svi_metrics = compute_comprehensive_metrics(delta_true, delta_samples)
         
-        # **FIXED: Extract and print results**
+        # Posterior summaries for key parameters
         ppc = predictions
-        
-        # Extract alpha_wet results (VWC-level parameters)
+
         alpha_wet_mean = None
         alpha_wet_std = None
-        
-        if 'alpha_wet' in ppc:
-            alpha_wet_samples = ppc['alpha_wet']  # Shape: [n_samples, n_vwc_levels]
-            
-            # Calculate statistics per VWC level
-            alpha_wet_mean = alpha_wet_samples.mean(dim=0).cpu().numpy()  # [n_vwc_levels]
-            alpha_wet_std = alpha_wet_samples.std(dim=0).cpu().numpy()    # [n_vwc_levels]
-            
-            # Print results per VWC level
-            vwc_levels = [4, 8, 12, 16, 20]  # Your experimental levels
-            print(f"[RESULTS] Alpha_wet estimates per VWC level:")
-            
-            for i, (mean_val, std_val) in enumerate(zip(alpha_wet_mean, alpha_wet_std)):
-                vwc = vwc_levels[i] if i < len(vwc_levels) else f"Level_{i}"
-                print(f"  VWC {vwc:2d}%: {mean_val:.4f} ± {std_val:.4f} Np/m")
-            
-            # Overall summary
-            overall_mean = alpha_wet_mean.mean()
-            overall_std = alpha_wet_mean.std()  # Std across VWC levels
-            print(f"[RESULTS] Alpha_wet overall: {overall_mean:.4f} ± {overall_std:.4f} Np/m (mean ± spread across VWC)")
+        if 'alpha_wet_mapped' in ppc:
+            alpha_wet_samples = ppc['alpha_wet_mapped']
+            alpha_wet_mean = alpha_wet_samples.mean(dim=0).cpu().numpy()
+            alpha_wet_std = alpha_wet_samples.std(dim=0).cpu().numpy()
+            if verbose:
+                grouped = pd.DataFrame({
+                    'vwc': vwc_obs,
+                    'alpha_wet_mean': alpha_wet_mean,
+                    'alpha_wet_std': alpha_wet_std,
+                }).groupby('vwc').agg({'alpha_wet_mean': 'mean', 'alpha_wet_std': 'mean'})
+                print("[RESULTS] Alpha_wet(VWC) grouped summary:")
+                for vwc_level, row in grouped.iterrows():
+                    print(f"  VWC {float(vwc_level):4.1f}%: {row['alpha_wet_mean']:.4f} ± {row['alpha_wet_std']:.4f} Np/m")
 
-        # Extract alpha_dry results (should be single value from Stage 1)
-        if 'alpha_dry' in ppc:
+        if 'alpha_dry' in ppc and verbose:
             alpha_dry_samples = ppc['alpha_dry']
-            alpha_dry_mean = alpha_dry_samples.mean().item()
-            alpha_dry_std = alpha_dry_samples.std().item()
-            print(f"[RESULTS] Alpha_dry (from Stage 1): {alpha_dry_mean:.4f} ± {alpha_dry_std:.4f} Np/m")
-        
-        # Extract noise parameter
-        if 'sigma_rx' in ppc:
+            print(f"[RESULTS] Alpha_dry: {alpha_dry_samples.mean().item():.4f} ± {alpha_dry_samples.std().item():.4f} Np/m")
+        if 'k' in ppc and verbose:
+            k_samples = ppc['k']
+            print(f"[RESULTS] k: {k_samples.mean().item():.4f} ± {k_samples.std().item():.4f}")
+        if 'p' in ppc and verbose:
+            p_samples = ppc['p']
+            print(f"[RESULTS] p: {p_samples.mean().item():.4f} ± {p_samples.std().item():.4f}")
+        if 'sigma_rx' in ppc and verbose:
             sigma_rx_samples = ppc['sigma_rx']
-            sigma_rx_mean = sigma_rx_samples.mean().item()
-            sigma_rx_std = sigma_rx_samples.std().item()
-            print(f"[RESULTS] Sigma_rx (noise): {sigma_rx_mean:.4f} ± {sigma_rx_std:.4f} dB")
+            print(f"[RESULTS] Sigma_rx: {sigma_rx_samples.mean().item():.4f} ± {sigma_rx_samples.std().item():.4f} dB")
         
         # MCMC Training (if not skipped)
         mcmc_metrics = None
@@ -1263,15 +1258,15 @@ def main():
             )
             
             # Alpha posterior (including alpha_wet)
-            posterior_samples = {k: v.detach().cpu() for k, v in predictions.items() 
-                               if k in ["alpha_dry", "alpha_wet", "sigma_rx"]}
+            posterior_samples = {k: v.detach().cpu() for k, v in predictions.items()
+                               if k in ["alpha_dry", "alpha_wet", "alpha_wet_mapped", "sigma_rx", "k", "p"]}
             plot_alpha_posterior(
                 posterior_samples, "Stage 2 - Wet", 
                 figs_dir / "alpha_posterior_stage2.pdf"
             )
             
             # Alpha_wet vs VWC scatter
-            if 'alpha_wet' in ppc and alpha_wet_mean is not None and len(alpha_wet_mean) > 1:
+            if alpha_wet_mean is not None and len(alpha_wet_mean) > 1:
                 # Get unique VWC levels and indices
                 vwc_values = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
                 unique_vwc, vwc_indices = np.unique(np.round(vwc_values * 1000) / 1000, return_inverse=True)

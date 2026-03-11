@@ -577,22 +577,19 @@ def _build_vwc_model_unconditioned(tensors, *, porosity=DEFAULT_POROSITY):
 def _run_svi_phase(svi, *, steps, lr, clip_norm=5.0, verbose=True, phase_name="phase"):
     """Run one SVI training phase with updated optimizer."""
     
-    # Update optimizer learning rate for Pyro optimizers
-    if hasattr(svi.optim, 'set_state'):
-        # For Pyro optimizers, we need to update the optim_args
-        svi.optim.optim_args['lr'] = lr
-        if 'clip_norm' in svi.optim.optim_args:
-            svi.optim.optim_args['clip_norm'] = clip_norm
-    elif hasattr(svi.optim, 'param_groups'):
-        # For standard PyTorch optimizers
-        for param_group in svi.optim.param_groups:
-            param_group['lr'] = lr
-            if hasattr(param_group, 'clip_norm'):
-                param_group['clip_norm'] = clip_norm
+    # Create a new SVI with updated optimizer parameters
+    from pyro.optim import ClippedAdam
+    from pyro.infer import SVI, Trace_ELBO
+    
+    # Create new optimizer with updated parameters
+    new_optimizer = ClippedAdam({"lr": lr, "clip_norm": clip_norm})
+    
+    # Create new SVI with updated optimizer but keep same model, guide, and loss
+    updated_svi = SVI(svi.model, svi.guide, new_optimizer, svi.loss)
     
     losses = []
     for step in range(int(steps)):
-        loss = svi.step()
+        loss = updated_svi.step()
         losses.append(float(loss))
         
         if verbose and ((step % 250) == 0 or step == steps - 1):

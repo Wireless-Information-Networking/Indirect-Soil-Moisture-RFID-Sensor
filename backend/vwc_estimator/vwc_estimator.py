@@ -442,9 +442,9 @@ def predict_alpha_from_vwc_quadratic(vwc_fractional, a0_samples, a1_samples, a2_
     
     Args:
         vwc_fractional: VWC in fractional units [0, porosity]
-        a0_samples: Intercept parameter samples
-        a1_samples: Linear coefficient samples  
-        a2_samples: Quadratic coefficient samples
+        a0_samples: Intercept parameter samples (can be scalar or array)
+        a1_samples: Linear coefficient samples (can be scalar or array)
+        a2_samples: Quadratic coefficient samples (can be scalar or array)
         porosity: Soil porosity
     
     Returns:
@@ -455,6 +455,14 @@ def predict_alpha_from_vwc_quadratic(vwc_fractional, a0_samples, a1_samples, a2_
     a0_samples = torch.as_tensor(a0_samples, dtype=torch.float32)
     a1_samples = torch.as_tensor(a1_samples, dtype=torch.float32)
     a2_samples = torch.as_tensor(a2_samples, dtype=torch.float32)
+    
+    # Handle scalar inputs by converting to 1-element arrays
+    if a0_samples.dim() == 0:
+        a0_samples = a0_samples.unsqueeze(0)
+    if a1_samples.dim() == 0:
+        a1_samples = a1_samples.unsqueeze(0)
+    if a2_samples.dim() == 0:
+        a2_samples = a2_samples.unsqueeze(0)
     
     # Compute saturation ratio
     s = (vwc_fractional / porosity).clamp(min=0.0, max=1.0)
@@ -481,6 +489,14 @@ def predict_vwc_from_alpha_quadratic(alpha_wet, a0, a1, a2, porosity=DEFAULT_POR
     a1 = torch.as_tensor(a1, dtype=torch.float32)
     a2 = torch.as_tensor(a2, dtype=torch.float32)
     
+    # Handle scalar parameters
+    if a0.dim() == 0:
+        a0 = a0.expand_as(alpha_wet)
+    if a1.dim() == 0:
+        a1 = a1.expand_as(alpha_wet)
+    if a2.dim() == 0:
+        a2 = a2.expand_as(alpha_wet)
+    
     # Quadratic formula: s = (-a1 ± sqrt(a1² - 4*a2*(a0-alpha))) / (2*a2)
     discriminant = a1**2 - 4*a2*(a0 - alpha_wet)
     
@@ -494,8 +510,8 @@ def predict_vwc_from_alpha_quadratic(alpha_wet, a0, a1, a2, porosity=DEFAULT_POR
     
     # Quadratic solutions
     sqrt_disc = torch.sqrt(torch.clamp(discriminant, min=0.0))
-    s1 = (-a1 + sqrt_disc) / (2*a2)
-    s2 = (-a1 - sqrt_disc) / (2*a2)
+    s1 = (-a1 + sqrt_disc) / (2*a2 + 1e-8)  # Add small epsilon to avoid division by zero
+    s2 = (-a1 - sqrt_disc) / (2*a2 + 1e-8)
     
     # Choose positive root in [0,1]
     s1_valid = (s1 >= 0) & (s1 <= 1.0)
@@ -1699,7 +1715,11 @@ def main():
                 mcmc_results_quad['a1_samples'].mean(),
                 mcmc_results_quad['a2_samples'].mean(),
                 args.porosity
-            ).mean(dim=0) if len(mcmc_results_quad['a0_samples'].shape) > 0 else torch.zeros_like(alpha_wet_obs)
+            )
+            
+            # Handle the output properly - it's now [n_samples, n_obs] format
+            if alpha_pred_mcmc.dim() > 1:
+                alpha_pred_mcmc = alpha_pred_mcmc.mean(dim=0)  # Average over samples
             
             vwc_pred_mcmc = predict_vwc_from_alpha_quadratic(
                 alpha_wet_obs,

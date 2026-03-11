@@ -6064,10 +6064,10 @@
     "total_steps": 6000,
     "final_loss": 418.8650945874461,
     "timing": {
-      "total_time": 8.743101358413696,
-      "training_time": 8.742093563079834,
-      "setup_time": 0.0010077953338623047,
-      "samples_per_second": 686.3344525777649
+      "total_time": 8.736485481262207,
+      "training_time": 8.735456943511963,
+      "setup_time": 0.0010285377502441406,
+      "samples_per_second": 686.8558838763835
     }
   },
   "svi_metrics": {
@@ -6101,10 +6101,10 @@
     "n_posterior_samples": 4000
   },
   "mcmc_timing": {
-    "total_time": 16.329100131988525,
-    "setup_time": 3.457069396972656e-05,
-    "sampling_time": 16.329065561294556,
-    "samples_per_second": 244.9619658262235,
+    "total_time": 16.29996609687805,
+    "setup_time": 3.266334533691406e-05,
+    "sampling_time": 16.299933433532715,
+    "samples_per_second": 245.39977517767522,
     "effective_samples": 4000
   },
   "stage": "differential_stage1_dry"

@@ -347,27 +347,6 @@ def run_training_scheme(svi, *, total_steps, base_lr, scheme="three_phase", verb
         "final_loss": all_losses[-1] if all_losses else None
     }
 
-def _run_svi_phase(svi, *, steps, lr, clip_norm=5.0, verbose=True, phase_name="phase"):
-    """Run one SVI training phase with updated optimizer."""
-    
-    # Update optimizer learning rate and clipping
-    for param_group in svi.optim.param_groups:
-        param_group['lr'] = lr
-        if hasattr(param_group, 'clip_norm'):
-            param_group['clip_norm'] = clip_norm
-    
-    losses = []
-    for step in range(int(steps)):
-        loss = svi.step()
-        losses.append(float(loss))
-        
-        if verbose and ((step % 250) == 0 or step == steps - 1):
-            window = min(100, len(losses))
-            avg_loss = float(np.mean(losses[-window:]))
-            print(f"[{phase_name}] step {step+1:>5d}/{steps:<5d} | ELBO: {loss:>12.3f} | Avg(100): {avg_loss:>12.3f}")
-    
-    return losses
-
 def fit_vwc_estimator_quadratic(df, *, total_steps=4000, lr=0.004, seed=42,
                                 porosity=DEFAULT_POROSITY, training_scheme="three_phase",
                                 verbose=True):
@@ -595,19 +574,14 @@ def _build_vwc_model_unconditioned(tensors, *, porosity=DEFAULT_POROSITY):
     
     return _model
 
-def _run_svi_phase(model_closure, guide, *, steps, lr, clip_norm=5.0, verbose=True, phase_name="phase"):
-    """Run one SVI training phase."""
-
-    # **WITH ENHANCED CLIPPED OPTIMIZER:**
-    optimizer = pyro.optim.ClippedAdam({
-        "lr": lr,
-        "clip_norm": clip_norm,
-        "weight_decay": 1e-4,      # L2 regularization
-        "betas": (0.9, 0.999),     # Adam momentum
-        "eps": 1e-8                # Numerical stability
-    })
-
-    svi = SVI(model_closure, guide, optimizer, Trace_ELBO())
+def _run_svi_phase(svi, *, steps, lr, clip_norm=5.0, verbose=True, phase_name="phase"):
+    """Run one SVI training phase with updated optimizer."""
+    
+    # Update optimizer learning rate and clipping
+    for param_group in svi.optim.param_groups:
+        param_group['lr'] = lr
+        if hasattr(svi.optim, 'clip_norm'):
+            svi.optim.clip_norm = clip_norm
     
     losses = []
     for step in range(int(steps)):

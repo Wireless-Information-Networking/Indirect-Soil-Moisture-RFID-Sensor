@@ -232,23 +232,25 @@ def delta_alpha_vwc_model_quadratic(vwc_fraction, a0, a1, a2, porosity=DEFAULT_P
 
 def model_vwc_attenuation_quadratic(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
     """
-    Experimental quadratic Bayesian model:
-        alpha_wet = a0 + a1*s + a2*s^2
+    Quadratic Bayesian model: alpha_wet = a0 + a1*s + a2*s^2
+    With more informative priors based on physical constraints.
     """
     N = len(vwc_obs)
 
-    a0 = pyro.sample("a0", dist.Normal(torch.tensor(0.0), torch.tensor(2.0)))
-    a1 = pyro.sample("a1", dist.Normal(torch.tensor(10.0), torch.tensor(10.0)))
-    a2 = pyro.sample("a2", dist.Normal(torch.tensor(0.0), torch.tensor(10.0)))
+    # More informative priors based on expected parameter ranges
+    a0 = pyro.sample("a0", dist.Normal(torch.tensor(-2.0), torch.tensor(3.0)))
+    a1 = pyro.sample("a1", dist.Normal(torch.tensor(15.0), torch.tensor(15.0)))
+    a2 = pyro.sample("a2", dist.Normal(torch.tensor(5.0), torch.tensor(15.0)))
 
-    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.2)))
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.5)))
 
     with pyro.plate("data_plate", N):
-        vwc_fractional = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
-        alpha_wet_pred = delta_alpha_vwc_model_quadratic(vwc_fractional, a0, a1, a2, porosity)
-
-        total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2)
-        pyro.sample("alpha_wet", dist.Normal(alpha_wet_pred, total_std), obs=alpha_wet_obs)
+        # Predict alpha_wet using quadratic model
+        alpha_pred = delta_alpha_vwc_model_quadratic(vwc_obs, a0, a1, a2, porosity=porosity)
+        
+        # Likelihood with heteroscedastic noise
+        noise_scale = torch.sqrt(obs_noise_scale**2 + alpha_wet_std**2)
+        pyro.sample("alpha_wet_obs", dist.Normal(alpha_pred, noise_scale), obs=alpha_wet_obs)
 
 
 def model_vwc_attenuation_quadratic_unconditioned(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
@@ -270,35 +272,7 @@ def _build_vwc_model_closure_quadratic(tensors, *, porosity=DEFAULT_POROSITY):
         return model_vwc_attenuation_quadratic(vwc_obs, alpha_wet_obs, alpha_wet_std, porosity=porosity)
     return _model
 
-def fit_vwc_estimator_quadratic(df, *, total_steps=4000, lr=0.004, seed=42,
-                                porosity=DEFAULT_POROSITY, training_scheme="three_phase",
-                                verbose=True):
-    """
-    Fit experimental quadratic VWC estimator:
-        alpha = a0 + a1*s + a2*s^2
-    """
-    torch.manual_seed(seed)
-    pyro.set_rng_seed(seed)
-    pyro.clear_param_store()
 
-    tensors = prepare_vwc_tensors(df, porosity=porosity)
-    model_closure = _build_vwc_model_closure_quadratic(tensors, porosity=porosity)
-
-    guide = AutoNormal(model_closure)
-    optimizer = ClippedAdam({"lr": lr})
-    svi = SVI(model_closure, guide, optimizer, loss=Trace_ELBO())
-
-    train_info = run_training_scheme(
-        svi,
-        total_steps=total_steps,
-        base_lr=lr,
-        scheme=training_scheme,
-        verbose=verbose,
-        phase_prefix="VWC-QUAD"
-    )
-
-    mapping = {"model": "quadratic"}
-    return guide, mapping, tensors, train_info, model_closure
 
 
 def run_training_scheme(svi, *, total_steps, base_lr, scheme="three_phase", verbose=True, phase_prefix=""):
@@ -1258,6 +1232,54 @@ def plot_vwc_predictions_vs_observations(vwc_true, vwc_pred, out_path, vwc_lower
     plt.axis('equal')
     plt.tight_layout()
     _savefig(out_path)
+
+
+def plot_quadratic_model_comparison(vwc_obs, alpha_wet_obs, 
+                                  a0_svi, a1_svi, a2_svi,
+                                  a0_mcmc=None, a1_mcmc=None, a2_mcmc=None,
+                                  porosity=DEFAULT_POROSITY, out_path=None):
+    """Plot comparison between SVI and MCMC quadratic fits."""
+    # Generate VWC range for plotting
+    vwc_plot_max = min(25.0, float(vwc_obs.max()) * 1.2)
+    vwc_plot = np.linspace(0, vwc_plot_max, 200)
+    vwc_plot_frac = vwc_plot / 100.0
+    
+    plt.figure(figsize=(8, 6))
+    
+    # SVI prediction
+    alpha_svi = predict_alpha_from_vwc_quadratic(
+        vwc_plot_frac, a0_svi, a1_svi, a2_svi, porosity
+    ).mean(dim=0).numpy()
+    
+    plt.plot(vwc_plot, alpha_svi, 'b-', linewidth=2, label='SVI Fit')
+    
+    # MCMC prediction (if available)
+    if a0_mcmc is not None and a1_mcmc is not None and a2_mcmc is not None:
+        alpha_mcmc = predict_alpha_from_vwc_quadratic(
+            vwc_plot_frac, a0_mcmc, a1_mcmc, a2_mcmc, porosity
+        )
+        if alpha_mcmc.dim() > 1:
+            alpha_mcmc = alpha_mcmc.mean(dim=0)
+        alpha_mcmc = alpha_mcmc.numpy()
+        
+        plt.plot(vwc_plot, alpha_mcmc, 'r--', linewidth=2, label='MCMC Fit')
+    
+    # Data points
+    vwc_data = vwc_obs.detach().cpu().numpy()
+    alpha_data = alpha_wet_obs.detach().cpu().numpy()
+    plt.scatter(vwc_data, alpha_data, s=100, c='red', edgecolors='darkred', 
+               linewidth=2, zorder=5, label='Observed Data')
+    
+    plt.xlabel(r'VWC [\%]')
+    plt.ylabel(r'$\alpha_{wet}$ [Np/m]')
+    plt.title('Quadratic VWC-Attenuation Model: SVI vs MCMC')
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.xlim(0, vwc_plot_max)
+    plt.ylim(0, max(6.0, alpha_data.max() * 1.2))
+    
+    if out_path:
+        _savefig(out_path)
 # =================================================================================================================================== #
 # I/O HELPERS
 # =================================================================================================================================== #
@@ -1706,14 +1728,39 @@ def main():
             'final_loss': train_info_quad["final_loss"]
         }
         
+        if mcmc_results_quad:
+            # Extract MCMC parameter means
+            a0_mcmc_mean = mcmc_results_quad['a0_samples'].mean()
+            a1_mcmc_mean = mcmc_results_quad['a1_samples'].mean()  
+            a2_mcmc_mean = mcmc_results_quad['a2_samples'].mean()
+            
+            if verbose:
+                print(f"[QUAD-MCMC] a0={float(a0_mcmc_mean):.4f}, a1={float(a1_mcmc_mean):.3f}, a2={float(a2_mcmc_mean):.3f}")
+            
+            mcmc_results_quad = {
+                'mcmc': mcmc_quad,
+                'samples': mcmc_samples_quad,
+                'timing': mcmc_timing_quad,
+                'a0_samples': a0_mcmc,
+                'a1_samples': a1_mcmc,
+                'a2_samples': a2_mcmc,
+                'params': {  # Add this for easier access
+                    'a0': a0_mcmc_mean,
+                    'a1': a1_mcmc_mean,
+                    'a2': a2_mcmc_mean
+                }
+            }
+
+        # Fix the metrics calculation section (around line 1696)
         # MCMC metrics
         metrics_quad_mcmc = None
         if mcmc_results_quad:
+            # Use the stored parameter means, not the samples directly
             alpha_pred_mcmc = predict_alpha_from_vwc_quadratic(
                 vwc_fractional,
-                mcmc_results_quad['a0_samples'].mean(),
-                mcmc_results_quad['a1_samples'].mean(),
-                mcmc_results_quad['a2_samples'].mean(),
+                mcmc_results_quad['params']['a0'],  # Use scalar values
+                mcmc_results_quad['params']['a1'],
+                mcmc_results_quad['params']['a2'],
                 args.porosity
             )
             
@@ -1723,9 +1770,9 @@ def main():
             
             vwc_pred_mcmc = predict_vwc_from_alpha_quadratic(
                 alpha_wet_obs,
-                mcmc_results_quad['a0_samples'].mean(),
-                mcmc_results_quad['a1_samples'].mean(),
-                mcmc_results_quad['a2_samples'].mean(),
+                mcmc_results_quad['params']['a0'],  # Use scalar values
+                mcmc_results_quad['params']['a1'],
+                mcmc_results_quad['params']['a2'],
                 args.porosity
             ) * 100.0
             
@@ -1735,6 +1782,7 @@ def main():
                 'vwc_mae': float(torch.mean(torch.abs(vwc_pred_mcmc - vwc_true_pct))),
                 'vwc_rmse': float(torch.sqrt(torch.mean((vwc_pred_mcmc - vwc_true_pct)**2)))
             }
+
         
         results['quadratic'] = {
             'svi': {
@@ -1781,6 +1829,50 @@ def main():
             print(f"Best model: {best_model}")
     else:
         best_model = args.model
+
+    # Fix the results structure for quadratic model (around line 1929)
+    if args.model == "quadratic":
+        best_results = results['quadratic']['mcmc'] if results.get('quadratic', {}).get('mcmc') else results['quadratic']['svi']
+        
+        # Handle both MCMC and SVI results
+        if 'params' in best_results:  # MCMC results
+            summary = {
+                'model_type': 'quadratic',
+                'best_method': 'mcmc',
+                'porosity': args.porosity,
+                'data_points': len(df),
+                'a0_mean': float(best_results['params']['a0']),
+                'a1_mean': float(best_results['params']['a1']),
+                'a2_mean': float(best_results['params']['a2']),
+                'training_time': best_results.get('timing', {}).get('total_time', 0),
+            }
+        else:  # SVI results
+            summary = {
+                'model_type': 'quadratic',
+                'best_method': 'svi',
+                'porosity': args.porosity,
+                'data_points': len(df),
+                'a0_mean': float(best_results.get('a0_samples', torch.tensor(0.0)).mean()),
+                'a1_mean': float(best_results.get('a1_samples', torch.tensor(0.0)).mean()),
+                'a2_mean': float(best_results.get('a2_samples', torch.tensor(0.0)).mean()),
+                'training_time': best_results.get('train_info', {}).get('timing', {}).get('total_time', 0),
+                'final_loss': best_results.get('metrics', {}).get('final_loss', 0)
+            }
+    else:
+        # Original power law and sigmoid model logic
+        best_model_key = args.model if args.model != "both" else best_model
+        best_results = results[best_model_key]['mcmc'] if results[best_model_key].get('mcmc') else results[best_model_key]['svi']
+        
+        summary = {
+            'model_type': best_model_key,
+            'best_method': 'mcmc' if results[best_model_key].get('mcmc') else 'svi',
+            'porosity': args.porosity,
+            'data_points': len(df),
+            'k_mean': float(best_results['k_samples'].mean()),
+            'p_mean': float(best_results['p_samples'].mean()),
+            'training_time': best_results.get('timing', {}).get('total_time', 0),
+            'final_loss': best_results.get('metrics', {}).get('final_loss', 0)
+        }
     
     # **GENERATE PLOTS**
     if not args.skip_plots:

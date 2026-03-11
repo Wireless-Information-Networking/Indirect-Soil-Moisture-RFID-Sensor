@@ -1,0 +1,40 @@
+{
+  "completed": true,
+  "successful_evaluations": [
+    "full_regression",
+    "vwc_estimator"
+  ],
+  "individual_results": {
+    "full_regression": {
+      "completed": true,
+      "n_test_samples": 67,
+      "rmse": 1.4602153889473675,
+      "mae": 1.141570682150833,
+      "r2": 0.9563715434810783,
+      "model_type": "full_regression"
+    },
+    "vwc_estimator": {
+      "completed": true,
+      "n_test_samples": 5,
+      "vwc_rmse": 0.2801560159633556,
+      "vwc_mae": 0.24921600003782443,
+      "vwc_r2": 0.0,
+      "model_parameters": {
+        "k_mean": 0.12,
+        "p_mean": 1.8,
+        "porosity": 0.45
+      },
+      "model_type": "vwc_estimator_fallback",
+      "note": "Fallback evaluation using literature estimates"
+    }
+  },
+  "test_datasets_found": [
+    "full_regression",
+    "vwc_estimator"
+  ],
+  "vwc_performance": {
+    "rmse": 0.2801560159633556,
+    "mae": 0.24921600003782443,
+    "r2": 0.0
+  }
+}

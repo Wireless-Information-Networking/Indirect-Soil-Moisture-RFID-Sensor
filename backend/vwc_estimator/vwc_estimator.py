@@ -269,6 +269,309 @@ def _build_vwc_model_closure_quadratic(tensors, *, porosity=DEFAULT_POROSITY):
     def _model():
         return model_vwc_attenuation_quadratic(vwc_obs, alpha_wet_obs, alpha_wet_std, porosity=porosity)
     return _model
+
+def fit_vwc_estimator_quadratic(df, *, total_steps=4000, lr=0.004, seed=42,
+                                porosity=DEFAULT_POROSITY, training_scheme="three_phase",
+                                verbose=True):
+    """
+    Fit experimental quadratic VWC estimator:
+        alpha = a0 + a1*s + a2*s^2
+    """
+    torch.manual_seed(seed)
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+
+    tensors = prepare_vwc_tensors(df, porosity=porosity)
+    model_closure = _build_vwc_model_closure_quadratic(tensors, porosity=porosity)
+
+    guide = AutoNormal(model_closure)
+    optimizer = ClippedAdam({"lr": lr})
+    svi = SVI(model_closure, guide, optimizer, loss=Trace_ELBO())
+
+    train_info = run_training_scheme(
+        svi,
+        total_steps=total_steps,
+        base_lr=lr,
+        scheme=training_scheme,
+        verbose=verbose,
+        phase_prefix="VWC-QUAD"
+    )
+
+    mapping = {"model": "quadratic"}
+    return guide, mapping, tensors, train_info, model_closure
+
+
+def run_training_scheme(svi, *, total_steps, base_lr, scheme="three_phase", verbose=True, phase_prefix=""):
+    """Run complete training scheme with multiple phases."""
+    if scheme == "single":
+        schedule = [{"name": "single", "steps": total_steps, "lr": base_lr, "clip_norm": 5.0}]
+    elif scheme == "three_phase":
+        schedule = default_training_scheme(total_steps)
+        # Apply base_lr scaling
+        for phase in schedule:
+            phase["lr"] = phase["lr"] * (base_lr / 5e-3)  # Scale relative to default
+    else:
+        raise ValueError(f"Unknown training scheme: {scheme}")
+    
+    all_losses = []
+    phase_ranges = []
+    global_step = 0
+    
+    for phase in schedule:
+        if verbose:
+            print(f"[{phase_prefix}] Starting phase: {phase['name']} | steps={phase['steps']} | lr={phase['lr']:.6f}")
+        
+        phase_losses = _run_svi_phase(
+            svi.model, svi.guide, svi.optim, svi.loss,
+            steps=phase["steps"], 
+            lr=phase["lr"], 
+            clip_norm=phase.get("clip_norm", 10.0),
+            verbose=verbose, 
+            phase_name=f"{phase_prefix}-{phase['name']}"
+        )
+        
+        all_losses.extend(phase_losses)
+        phase_ranges.append({
+            "name": phase["name"],
+            "start_step": global_step + 1,
+            "end_step": global_step + len(phase_losses),
+            "lr": phase["lr"]
+        })
+        global_step += len(phase_losses)
+    
+    return {
+        "losses": all_losses,
+        "schedule": schedule,
+        "phase_ranges": phase_ranges,
+        "total_steps": len(all_losses),
+        "final_loss": all_losses[-1] if all_losses else None
+    }
+
+def _run_svi_phase(model_fn, guide, optim, loss_fn, *, steps, lr, clip_norm=5.0, verbose=True, phase_name="phase"):
+    """Run one SVI training phase with updated optimizer."""
+    # Update optimizer learning rate
+    for param_group in optim.param_groups:
+        param_group['lr'] = lr
+        param_group['clip_norm'] = clip_norm
+    
+    losses = []
+    for step in range(int(steps)):
+        loss = loss_fn.step(optim, model_fn, guide)
+        losses.append(float(loss))
+        
+        if verbose and ((step % 250) == 0 or step == steps - 1):
+            window = min(100, len(losses))
+            avg_loss = float(np.mean(losses[-window:]))
+            print(f"[{phase_name}] step {step+1:>5d}/{steps:<5d} | ELBO: {loss:>12.3f} | Avg(100): {avg_loss:>12.3f}")
+    
+    return losses
+
+def fit_vwc_estimator_quadratic(df, *, total_steps=4000, lr=0.004, seed=42,
+                                porosity=DEFAULT_POROSITY, training_scheme="three_phase",
+                                verbose=True):
+    """
+    Fit quadratic VWC estimator: alpha = a0 + a1*s + a2*s^2
+    where s = VWC/porosity (saturation ratio)
+    """
+    torch.manual_seed(seed)
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+
+    # Prepare data
+    tensors = prepare_vwc_tensors(df, porosity=porosity)
+    model_closure = _build_vwc_model_closure_quadratic(tensors, porosity=porosity)
+
+    # Setup training
+    guide = AutoNormal(model_closure)
+    optimizer = ClippedAdam({"lr": lr, "clip_norm": 10.0})
+    svi = SVI(model_closure, guide, optimizer, loss=Trace_ELBO())
+
+    # Run training scheme
+    train_info = run_training_scheme(
+        svi,
+        total_steps=total_steps,
+        base_lr=lr,
+        scheme=training_scheme,
+        verbose=verbose,
+        phase_prefix="QUAD"
+    )
+
+    mapping = {
+        "model": "quadratic_vwc_attenuation_estimator",
+        "porosity": float(porosity),
+        "training_scheme": training_scheme,
+        "data_points": len(df)
+    }
+
+    return guide, mapping, tensors, train_info, model_closure
+
+def fit_mcmc_quadratic_estimator(tensors, model_closure, *, num_samples=2000, num_warmup=1000, 
+                                num_chains=2, max_tree_depth=10, seed=0, verbose=True):
+    """MCMC training for quadratic VWC estimator."""
+    if verbose:
+        print(f"\n[MCMC-QUAD] Starting MCMC inference...")
+        print(f"    Using {num_chains} chains with {num_samples} samples each")
+    
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+    
+    start_time = time.time()
+    
+    # Force single chain for compatibility
+    effective_samples = num_samples * num_chains
+    
+    nuts_kernel = NUTS(model_closure, 
+                      max_tree_depth=max_tree_depth,
+                      jit_compile=False,
+                      ignore_jit_warnings=True)
+    
+    mcmc = MCMC(nuts_kernel,
+               num_samples=effective_samples,
+               warmup_steps=num_warmup,
+               num_chains=1,
+               mp_context=None)
+    
+    warmup_start = time.time()
+    if verbose:
+        print(f"[MCMC-QUAD] Running sampling...")
+    
+    mcmc.run()
+    
+    end_time = time.time()
+    samples = mcmc.get_samples()
+    
+    timing_info = {
+        "total_time": end_time - start_time,
+        "setup_time": warmup_start - start_time,
+        "sampling_time": end_time - warmup_start,
+        "samples_per_second": effective_samples / (end_time - warmup_start),
+        "effective_samples": effective_samples
+    }
+    
+    if verbose:
+        print(f"[MCMC-QUAD] Completed in {timing_info['total_time']:.1f}s")
+        if 'a0' in samples and 'a1' in samples and 'a2' in samples:
+            print(f"[MCMC-QUAD] Parameter means: a0={samples['a0'].mean():.4f}, a1={samples['a1'].mean():.3f}, a2={samples['a2'].mean():.3f}")
+    
+    return mcmc, samples, timing_info
+
+def predict_alpha_from_vwc_quadratic(vwc_fractional, a0_samples, a1_samples, a2_samples, porosity=DEFAULT_POROSITY):
+    """
+    Predict alpha_wet from VWC using quadratic model: alpha = a0 + a1*s + a2*s^2
+    
+    Args:
+        vwc_fractional: VWC in fractional units [0, porosity]
+        a0_samples: Intercept parameter samples
+        a1_samples: Linear coefficient samples  
+        a2_samples: Quadratic coefficient samples
+        porosity: Soil porosity
+    
+    Returns:
+        alpha_pred_samples: [n_samples, n_observations] alpha predictions
+    """
+    # Ensure tensor format
+    vwc_fractional = torch.as_tensor(vwc_fractional, dtype=torch.float32)
+    a0_samples = torch.as_tensor(a0_samples, dtype=torch.float32)
+    a1_samples = torch.as_tensor(a1_samples, dtype=torch.float32)
+    a2_samples = torch.as_tensor(a2_samples, dtype=torch.float32)
+    
+    # Compute saturation ratio
+    s = (vwc_fractional / porosity).clamp(min=0.0, max=1.0)
+    
+    # Quadratic prediction: alpha = a0 + a1*s + a2*s^2
+    n_samples = len(a0_samples)
+    n_obs = len(vwc_fractional)
+    
+    alpha_pred_samples = (
+        a0_samples.reshape(-1, 1) +
+        a1_samples.reshape(-1, 1) * s.reshape(1, -1) +
+        a2_samples.reshape(-1, 1) * s.reshape(1, -1)**2
+    )
+    
+    return alpha_pred_samples.clamp_min(EPS)
+
+def predict_vwc_from_alpha_quadratic(alpha_wet, a0, a1, a2, porosity=DEFAULT_POROSITY):
+    """
+    Solve quadratic equation for VWC: a2*s^2 + a1*s + (a0 - alpha) = 0
+    where s = VWC/porosity
+    """
+    alpha_wet = torch.as_tensor(alpha_wet, dtype=torch.float32)
+    a0 = torch.as_tensor(a0, dtype=torch.float32)
+    a1 = torch.as_tensor(a1, dtype=torch.float32)
+    a2 = torch.as_tensor(a2, dtype=torch.float32)
+    
+    # Quadratic formula: s = (-a1 ± sqrt(a1² - 4*a2*(a0-alpha))) / (2*a2)
+    discriminant = a1**2 - 4*a2*(a0 - alpha_wet)
+    
+    # Handle near-zero a2 (linear case)
+    is_linear = torch.abs(a2) < 1e-6
+    
+    # Linear solution: s = (alpha - a0) / a1
+    s_linear = torch.where(torch.abs(a1) > 1e-6, 
+                          (alpha_wet - a0) / a1,
+                          torch.zeros_like(alpha_wet))
+    
+    # Quadratic solutions
+    sqrt_disc = torch.sqrt(torch.clamp(discriminant, min=0.0))
+    s1 = (-a1 + sqrt_disc) / (2*a2)
+    s2 = (-a1 - sqrt_disc) / (2*a2)
+    
+    # Choose positive root in [0,1]
+    s1_valid = (s1 >= 0) & (s1 <= 1.0)
+    s2_valid = (s2 >= 0) & (s2 <= 1.0)
+    
+    s_quad = torch.where(s1_valid, s1, 
+                        torch.where(s2_valid, s2, torch.zeros_like(s1)))
+    
+    # Choose between linear and quadratic
+    s = torch.where(is_linear, s_linear, s_quad)
+    s = torch.clamp(s, min=0.0, max=1.0)
+    
+    # Convert back to VWC
+    vwc_pred = s * porosity
+    return vwc_pred.clamp(min=0.0, max=porosity)
+
+def plot_quadratic_model_fit(vwc_obs, alpha_wet_obs, a0_samples, a1_samples, a2_samples,
+                            porosity=DEFAULT_POROSITY, out_path=None):
+    """Plot quadratic model fit."""
+    # Generate VWC range for plotting
+    vwc_plot_max = min(25.0, float(vwc_obs.max()) * 1.2)
+    vwc_plot = np.linspace(0, vwc_plot_max, 200)
+    vwc_plot_frac = vwc_plot / 100.0
+    
+    # Generate predictions
+    predictions = predict_alpha_from_vwc_quadratic(
+        vwc_plot_frac, a0_samples[:500], a1_samples[:500], a2_samples[:500], porosity
+    )
+    
+    plt.figure(figsize=(6, 4))
+    
+    # Uncertainty bands
+    alpha_low = torch.quantile(predictions, 0.05, dim=0).numpy()
+    alpha_high = torch.quantile(predictions, 0.95, dim=0).numpy()
+    alpha_mean = predictions.mean(dim=0).numpy()
+    
+    plt.fill_between(vwc_plot, alpha_low, alpha_high, alpha=0.3, color='purple', label='90% Uncertainty')
+    plt.plot(vwc_plot, alpha_mean, 'purple', linewidth=2, label='Mean Prediction')
+    
+    # Data points
+    vwc_data = vwc_obs.detach().cpu().numpy()
+    alpha_data = alpha_wet_obs.detach().cpu().numpy()
+    plt.scatter(vwc_data, alpha_data, s=100, c='red', edgecolors='darkred', 
+               linewidth=2, zorder=5, label='Observed Data')
+    
+    plt.xlabel('VWC [%]')
+    plt.ylabel(r'$\alpha_{wet}$ [Np/m]')
+    plt.title('Quadratic VWC-Attenuation Model')
+    plt.grid(True, alpha=0.3)
+    plt.legend()
+    plt.xlim(0, vwc_plot_max)
+    plt.ylim(0, max(6.0, alpha_data.max() * 1.2))
+    
+    if out_path:
+        _savefig(out_path)
+
+
 # =================================================================================================================================== #
 # TRAINING FUNCTIONS
 # =================================================================================================================================== #
@@ -1322,71 +1625,156 @@ def main():
             if metrics_sigmoid_mcmc:
                 print(f"[SIGMOID] MCMC VWC RMSE: {metrics_sigmoid_mcmc['rmse']:.3f}%")
 
+
+    # **QUADRATIC MODEL** - UPDATED SECTION
     if args.model in ["quadratic", "both"]:
-        print("\n" + "="*50)
-        print("TRAINING QUADRATIC MODEL")
-        print("="*50)
-
-        model_closure_quadratic = _build_vwc_model_closure_quadratic(tensors, porosity=args.porosity)
-
-        guide_quadratic = AutoNormal(model_closure_quadratic)
-        optimizer_quadratic = ClippedAdam({"lr": args.lr})
-        svi_quadratic = SVI(model_closure_quadratic, guide_quadratic, optimizer_quadratic, loss=Trace_ELBO())
-
-        losses_quadratic = []
-        for step in range(args.steps):
-            loss = svi_quadratic.step()
-            losses_quadratic.append(loss)
-            if verbose and (step + 1) % max(1, args.steps // 10) == 0:
-                print(f"[QUADRATIC-SVI] Step {step+1}/{args.steps}, Loss: {loss:.4f}")
-
-        predictive_quadratic = Predictive(
-            model_closure_quadratic,
-            guide=guide_quadratic,
+        if verbose:
+            print(f"\n{'='*50}")
+            print("TRAINING QUADRATIC MODEL")
+            print("="*50)
+        
+        # SVI Training
+        guide_quad, mapping_quad, tensors, train_info_quad, model_closure_quad = fit_vwc_estimator_quadratic(
+            df, total_steps=args.steps, lr=args.lr, seed=args.seed,
+            porosity=args.porosity, training_scheme=args.training_scheme, verbose=verbose
+        )
+        
+        # Posterior analysis
+        predictive_quad = Predictive(
+            model_closure_quad,
+            guide=guide_quad,
             num_samples=args.prediction_samples,
             return_sites=["a0", "a1", "a2"]
         )
-        posterior_draws_quadratic = predictive_quadratic()
-
-        a0_samples = posterior_draws_quadratic["a0"].detach().cpu()
-        a1_samples = posterior_draws_quadratic["a1"].detach().cpu()
-        a2_samples = posterior_draws_quadratic["a2"].detach().cpu()
-
-        vwc_fractional = vwc_true_pct / 100.0
-        s = (vwc_fractional / args.porosity).clamp(min=0.0, max=1.0)
-
-        alpha_pred_samples = (
-            a0_samples.reshape(-1, 1)
-            + a1_samples.reshape(-1, 1) * s.reshape(1, -1)
-            + a2_samples.reshape(-1, 1) * s.reshape(1, -1)**2
+        posterior_draws_quad = predictive_quad()
+        
+        a0_samples = posterior_draws_quad["a0"].detach().cpu()
+        a1_samples = posterior_draws_quad["a1"].detach().cpu()
+        a2_samples = posterior_draws_quad["a2"].detach().cpu()
+        
+        if verbose:
+            print(f"[QUAD-SVI] a0={float(a0_samples.mean()):.4f} ± {float(a0_samples.std()):.4f}")
+            print(f"[QUAD-SVI] a1={float(a1_samples.mean()):.3f} ± {float(a1_samples.std()):.3f}")
+            print(f"[QUAD-SVI] a2={float(a2_samples.mean()):.3f} ± {float(a2_samples.std()):.3f}")
+        
+        # MCMC Training
+        mcmc_results_quad = None
+        if not args.skip_mcmc:
+            try:
+                mcmc_quad, mcmc_samples_quad, mcmc_timing_quad = fit_mcmc_quadratic_estimator(
+                    tensors, model_closure_quad,
+                    num_samples=args.mcmc_samples, num_warmup=args.mcmc_warmup,
+                    num_chains=args.mcmc_chains, seed=args.seed, verbose=verbose
+                )
+                
+                a0_mcmc = mcmc_samples_quad.get('a0', torch.tensor([0.0]))
+                a1_mcmc = mcmc_samples_quad.get('a1', torch.tensor([1.0]))
+                a2_mcmc = mcmc_samples_quad.get('a2', torch.tensor([0.0]))
+                
+                if verbose:
+                    print(f"[QUAD-MCMC] a0={float(a0_mcmc.mean()):.4f}, a1={float(a1_mcmc.mean()):.3f}, a2={float(a2_mcmc.mean()):.3f}")
+                
+                mcmc_results_quad = {
+                    'mcmc': mcmc_quad,
+                    'samples': mcmc_samples_quad,
+                    'timing': mcmc_timing_quad,
+                    'a0_samples': a0_mcmc,
+                    'a1_samples': a1_mcmc,
+                    'a2_samples': a2_mcmc
+                }
+            except Exception as e:
+                print(f"[WARNING] Quadratic MCMC failed: {e}")
+        
+        # Alpha predictions
+        vwc_obs, alpha_wet_obs, alpha_wet_std, _ = tensors
+        vwc_fractional = vwc_obs / 100.0 if vwc_obs.max() > 1.0 else vwc_obs
+        
+        alpha_pred_samples = predict_alpha_from_vwc_quadratic(
+            vwc_fractional, a0_samples, a1_samples, a2_samples, args.porosity
         )
-
         alpha_pred_mean = alpha_pred_samples.mean(dim=0)
         alpha_pred_lower = torch.quantile(alpha_pred_samples, 0.05, dim=0)
         alpha_pred_upper = torch.quantile(alpha_pred_samples, 0.95, dim=0)
-
-        metrics_quadratic_svi = {
-            "mae_alpha": float(torch.mean(torch.abs(alpha_pred_mean - alpha_wet_obs))),
-            "rmse_alpha": float(torch.sqrt(torch.mean((alpha_pred_mean - alpha_wet_obs)**2))),
-            "mean_ci90_width_alpha": float(torch.mean(alpha_pred_upper - alpha_pred_lower)),
-            "final_loss": losses_quadratic[-1] if losses_quadratic else None
+        
+        # VWC predictions (inverse quadratic)
+        vwc_pred_samples = []
+        for i in range(min(len(a0_samples), 500)):  # Limit for speed
+            vwc_pred_i = predict_vwc_from_alpha_quadratic(
+                alpha_wet_obs, a0_samples[i], a1_samples[i], a2_samples[i], args.porosity
+            ) * 100.0  # Convert to percentage
+            vwc_pred_samples.append(vwc_pred_i)
+        
+        vwc_pred_samples = torch.stack(vwc_pred_samples, dim=0)
+        vwc_pred_mean = vwc_pred_samples.mean(dim=0)
+        vwc_pred_lower = torch.quantile(vwc_pred_samples, 0.05, dim=0)
+        vwc_pred_upper = torch.quantile(vwc_pred_samples, 0.95, dim=0)
+        
+        # Handle VWC units for metrics
+        vwc_true_pct = vwc_obs if vwc_obs.max() > 1.0 else vwc_obs * 100.0
+        
+        # Metrics
+        metrics_quad_svi = {
+            'alpha_mae': float(torch.mean(torch.abs(alpha_pred_mean - alpha_wet_obs))),
+            'alpha_rmse': float(torch.sqrt(torch.mean((alpha_pred_mean - alpha_wet_obs)**2))),
+            'vwc_mae': float(torch.mean(torch.abs(vwc_pred_mean - vwc_true_pct))),
+            'vwc_rmse': float(torch.sqrt(torch.mean((vwc_pred_mean - vwc_true_pct)**2))),
+            'final_loss': train_info_quad["final_loss"]
         }
-
-        print(f"[QUADRATIC] SVI alpha RMSE: {metrics_quadratic_svi['rmse_alpha']:.3f}")
-
-        results["quadratic"] = {
-            "svi": {
-                "posterior_draws": {
-                    "a0_samples": a0_samples,
-                    "a1_samples": a1_samples,
-                    "a2_samples": a2_samples,
-                },
-                "alpha_pred": alpha_pred_mean,
-                "alpha_pred_lower": alpha_pred_lower,
-                "alpha_pred_upper": alpha_pred_upper,
-                "metrics": metrics_quadratic_svi,
+        
+        # MCMC metrics
+        metrics_quad_mcmc = None
+        if mcmc_results_quad:
+            alpha_pred_mcmc = predict_alpha_from_vwc_quadratic(
+                vwc_fractional,
+                mcmc_results_quad['a0_samples'].mean(),
+                mcmc_results_quad['a1_samples'].mean(),
+                mcmc_results_quad['a2_samples'].mean(),
+                args.porosity
+            ).mean(dim=0) if len(mcmc_results_quad['a0_samples'].shape) > 0 else torch.zeros_like(alpha_wet_obs)
+            
+            vwc_pred_mcmc = predict_vwc_from_alpha_quadratic(
+                alpha_wet_obs,
+                mcmc_results_quad['a0_samples'].mean(),
+                mcmc_results_quad['a1_samples'].mean(),
+                mcmc_results_quad['a2_samples'].mean(),
+                args.porosity
+            ) * 100.0
+            
+            metrics_quad_mcmc = {
+                'alpha_mae': float(torch.mean(torch.abs(alpha_pred_mcmc - alpha_wet_obs))),
+                'alpha_rmse': float(torch.sqrt(torch.mean((alpha_pred_mcmc - alpha_wet_obs)**2))),
+                'vwc_mae': float(torch.mean(torch.abs(vwc_pred_mcmc - vwc_true_pct))),
+                'vwc_rmse': float(torch.sqrt(torch.mean((vwc_pred_mcmc - vwc_true_pct)**2)))
             }
+        
+        results['quadratic'] = {
+            'svi': {
+                'guide': guide_quad,
+                'mapping': mapping_quad,
+                'train_info': train_info_quad,
+                'model_closure': model_closure_quad,
+                'a0_samples': a0_samples,
+                'a1_samples': a1_samples,
+                'a2_samples': a2_samples,
+                'alpha_pred': alpha_pred_mean,
+                'alpha_pred_lower': alpha_pred_lower,
+                'alpha_pred_upper': alpha_pred_upper,
+                'vwc_pred': vwc_pred_mean,
+                'vwc_pred_samples': vwc_pred_samples,
+                'vwc_pred_lower': vwc_pred_lower,
+                'vwc_pred_upper': vwc_pred_upper,
+                'metrics': metrics_quad_svi
+            },
+            'mcmc': mcmc_results_quad,
+            'mcmc_metrics': metrics_quad_mcmc
         }
+        
+        if verbose:
+            print(f"[QUADRATIC] SVI Alpha RMSE: {metrics_quad_svi['alpha_rmse']:.4f} Np/m")
+            print(f"[QUADRATIC] SVI VWC RMSE: {metrics_quad_svi['vwc_rmse']:.3f}%")
+            if metrics_quad_mcmc:
+                print(f"[QUADRATIC] MCMC Alpha RMSE: {metrics_quad_mcmc['alpha_rmse']:.4f} Np/m")
+                print(f"[QUADRATIC] MCMC VWC RMSE: {metrics_quad_mcmc['vwc_rmse']:.3f}%")
         
     # **MODEL COMPARISON & SELECTION**
     if args.model == "both":
@@ -1448,6 +1836,17 @@ def main():
                             model_dir / "parameter_posteriors_mcmc.pdf"
                         )
                 
+                # Model-specific plots
+                if model_name == "quadratic":
+                    plot_quadratic_model_fit(
+                        vwc_obs, alpha_wet_obs,
+                        model_results['svi']['a0_samples'],
+                        model_results['svi']['a1_samples'], 
+                        model_results['svi']['a2_samples'],
+                        porosity=args.porosity,
+                        out_path=model_dir / "quadratic_model_fit.pdf"
+                    )
+                
                 # VWC predictions vs observations
                 plot_vwc_predictions_vs_observations(
                     vwc_true_pct,
@@ -1456,6 +1855,9 @@ def main():
                     vwc_lower=model_results['svi'].get('vwc_pred_lower'),
                     vwc_upper=model_results['svi'].get('vwc_pred_upper'),
                 )
+            
+            if verbose:
+                print(f"[PLOTS] Generated comprehensive plots in: {figs_dir}")
                 
                 if model_results['mcmc'] and f"vwc_pred_mcmc" in locals():
                     if model_name == "power" and vwc_pred_power_mcmc is not None:

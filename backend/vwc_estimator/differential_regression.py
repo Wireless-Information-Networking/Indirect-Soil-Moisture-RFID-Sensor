@@ -110,7 +110,9 @@ def model_differential_stage1_dry(delta_rssi, depth_diff, sigma_diff_emp=None, *
             sigma_total = torch.sqrt(sigma_diff_model**2 + sigma_diff_emp**2)
         else:
             sigma_total = sigma_diff_model
-        
+
+        pyro.deterministic("mu_delta", mu_diff)
+        pyro.deterministic("sigma_total", sigma_total)
         pyro.sample("delta_obs", dist.Normal(mu_diff, sigma_total), obs=delta_rssi)
 
 # =================================================================================================================================== #
@@ -199,6 +201,8 @@ def model_differential_stage2_wet(delta_rssi, depth_diff, vwc_obs, sigma_diff_em
             sigma_total = torch.sqrt(sigma_diff_model**2 + sigma_diff_emp**2)
         else:
             sigma_total = sigma_diff_model
+        pyro.deterministic("mu_delta", mu_diff)
+        pyro.deterministic("sigma_total", sigma_total)
         pyro.sample("delta_obs", dist.Normal(mu_diff, sigma_total), obs=delta_rssi)
 
 # =================================================================================================================================== #
@@ -1039,7 +1043,7 @@ def main():
             predictions = predictive()
         
         delta_true = tensors[0].detach().cpu().numpy()
-        delta_samples = predictions["delta_obs"].detach().cpu().numpy()
+        delta_samples = predictions.get("mu_delta", predictions["delta_obs"]).detach().cpu().numpy()
         depth_diff = tensors[1].detach().cpu().numpy()
         
         # Metrics
@@ -1065,7 +1069,7 @@ def main():
             with torch.no_grad():
                 mcmc_predictions = mcmc_predictive()
             
-            mcmc_delta_samples = mcmc_predictions["delta_obs"].detach().cpu().numpy()
+            mcmc_delta_samples = mcmc_predictions.get("mu_delta", mcmc_predictions["delta_obs"]).detach().cpu().numpy()
             mcmc_metrics = compute_comprehensive_metrics(delta_true, mcmc_delta_samples)
             
             if verbose:
@@ -1156,7 +1160,7 @@ def main():
             predictions = predictive()
         
         delta_true = tensors[0].detach().cpu().numpy()
-        delta_samples = predictions["delta_obs"].detach().cpu().numpy()
+        delta_samples = predictions.get("mu_delta", predictions["delta_obs"]).detach().cpu().numpy()
         depth_diff = tensors[1].detach().cpu().numpy()
         vwc_obs = tensors[2].detach().cpu().numpy()
         
@@ -1170,14 +1174,18 @@ def main():
         alpha_wet_std = None
         if 'alpha_wet_mapped' in ppc:
             alpha_wet_samples = ppc['alpha_wet_mapped']
-            alpha_wet_mean = alpha_wet_samples.mean(dim=0).cpu().numpy()
-            alpha_wet_std = alpha_wet_samples.std(dim=0).cpu().numpy()
+            alpha_wet_mean = np.asarray(alpha_wet_samples.mean(dim=0).detach().cpu().numpy()).reshape(-1)
+            alpha_wet_std = np.asarray(alpha_wet_samples.std(dim=0).detach().cpu().numpy()).reshape(-1)
+            vwc_obs_1d = np.asarray(vwc_obs).reshape(-1)
+            n = min(len(vwc_obs_1d), len(alpha_wet_mean), len(alpha_wet_std))
+            alpha_wet_mean = alpha_wet_mean[:n]
+            alpha_wet_std = alpha_wet_std[:n]
             if verbose:
                 grouped = pd.DataFrame({
-                    'vwc': vwc_obs,
+                    'vwc': vwc_obs_1d[:n],
                     'alpha_wet_mean': alpha_wet_mean,
                     'alpha_wet_std': alpha_wet_std,
-                }).groupby('vwc').agg({'alpha_wet_mean': 'mean', 'alpha_wet_std': 'mean'})
+                }).groupby('vwc', as_index=True).agg({'alpha_wet_mean': 'mean', 'alpha_wet_std': 'mean'})
                 print("[RESULTS] Alpha_wet(VWC) grouped summary:")
                 for vwc_level, row in grouped.iterrows():
                     print(f"  VWC {float(vwc_level):4.1f}%: {row['alpha_wet_mean']:.4f} ± {row['alpha_wet_std']:.4f} Np/m")
@@ -1215,7 +1223,7 @@ def main():
             with torch.no_grad():
                 mcmc_predictions = mcmc_predictive()
             
-            mcmc_delta_samples = mcmc_predictions["delta_obs"].detach().cpu().numpy()
+            mcmc_delta_samples = mcmc_predictions.get("mu_delta", mcmc_predictions["delta_obs"]).detach().cpu().numpy()
             mcmc_metrics = compute_comprehensive_metrics(delta_true, mcmc_delta_samples)
             
             if verbose:

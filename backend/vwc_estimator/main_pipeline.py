@@ -581,6 +581,60 @@ def _draw_positive_samples_from_summary(site_dict: Dict, n_samples: int = 2000) 
     return np.random.lognormal(mean=mu_log, sigma=sigma_log, size=int(n_samples))
 
 
+
+
+def evaluate_differential_dry_on_test(dry_posterior_path: Path, diff_dry_test: pd.DataFrame,
+                                      config: PipelineConfig, logger: PipelineLogger) -> Dict:
+    """Evaluate the differential dry model on held-out delta_RSSI."""
+    payload = torch.load(dry_posterior_path, map_location='cpu')
+    posterior = payload.get('posterior', {})
+    required = ['alpha_dry', 'sigma_rx']
+    missing = [k for k in required if k not in posterior]
+    if missing:
+        raise ValueError(f"Missing required posterior sites for dry evaluation: {missing}")
+
+    n_mc = 2000
+    alpha_dry_s = _draw_positive_samples_from_summary(posterior['alpha_dry'], n_mc)
+    sigma_rx_s = _draw_positive_samples_from_summary(posterior['sigma_rx'], n_mc)
+
+    delta_true = diff_dry_test['delta_rssi'].to_numpy(dtype=float)
+    depth_diff = diff_dry_test['depth_diff'].to_numpy(dtype=float)
+
+    sigma_emp = None
+    for col in ['sigma_diff_emp', 'sigma_delta_emp']:
+        if col in diff_dry_test.columns:
+            sigma_emp = diff_dry_test[col].to_numpy(dtype=float)
+            break
+
+    mu_samples = 17.372 * alpha_dry_s[:, None] * depth_diff[None, :]
+    sigma_model = np.sqrt(2.0) * sigma_rx_s[:, None]
+    if sigma_emp is not None:
+        sigma_total = np.sqrt(sigma_model**2 + sigma_emp[None, :]**2)
+    else:
+        sigma_total = sigma_model
+
+    delta_pred_samples = np.random.normal(loc=mu_samples, scale=np.clip(sigma_total, 1e-6, None))
+    delta_pred_mean = delta_pred_samples.mean(axis=0)
+
+    rmse = float(np.sqrt(np.mean((delta_true - delta_pred_mean) ** 2)))
+    mae = float(np.mean(np.abs(delta_true - delta_pred_mean)))
+    r2 = float(1 - np.sum((delta_true - delta_pred_mean) ** 2) / np.sum((delta_true - np.mean(delta_true)) ** 2)) if len(delta_true) > 1 else 0.0
+
+    return {
+        'completed': True,
+        'n_test_samples': int(len(diff_dry_test)),
+        'delta_rssi_rmse': rmse,
+        'delta_rssi_mae': mae,
+        'delta_rssi_r2': r2,
+        'delta_pred_ci90_lower': np.quantile(delta_pred_samples, 0.05, axis=0).tolist(),
+        'delta_pred_ci90_upper': np.quantile(delta_pred_samples, 0.95, axis=0).tolist(),
+        'posterior_means': {
+            'alpha_dry': float(np.asarray(posterior['alpha_dry']['mean']).reshape(-1)[0]),
+            'sigma_rx': float(np.asarray(posterior['sigma_rx']['mean']).reshape(-1)[0]),
+        },
+        'model_type': 'differential_dry'
+    }
+
 def evaluate_differential_wet_joint_on_test(wet_posterior_path: Path, diff_wet_test: pd.DataFrame,
                                             config: PipelineConfig, logger: PipelineLogger) -> Dict:
     """Evaluate the merged differential wet model directly on held-out delta_RSSI and VWC."""
@@ -654,9 +708,9 @@ def evaluate_differential_pipeline_on_test(config: PipelineConfig, logger: Pipel
         diff_wet_test = pd.read_csv(config.data_dir / "differential_wet_test.csv")
         logger.info(f"Evaluating differential pipeline on {len(diff_dry_test)} dry + {len(diff_wet_test)} wet test samples", "TEST_EVAL")
 
-        diff_dry_metrics = evaluate_model_on_test_data(
+        diff_dry_metrics = evaluate_differential_dry_on_test(
             config.diff_dry_dir / "posterior_differential_stage1_dry.pt",
-            diff_dry_test, "differential", config, logger
+            diff_dry_test, config, logger
         )
         diff_wet_metrics = evaluate_differential_wet_joint_on_test(
             config.diff_wet_dir / "posterior_differential_stage2_wet.pt",

@@ -1,6 +1,7 @@
 import sys
 import pandas as pd
 import numpy as np
+import matplotlib.pyplot as plt
 from pathlib import Path
 
 # Add project root to Python path
@@ -49,6 +50,77 @@ def validate_vwc_levels(df, expected_levels=[4, 8, 12, 16, 20]):
             print(f"  VWC {vwc}%: {count} measurements")
     
     return df
+
+
+
+def _savefig(path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    plt.tight_layout()
+    plt.savefig(path, dpi=200, bbox_inches="tight")
+    plt.close()
+
+
+def plot_differential_diagnostics(df, out_dir, prefix):
+    """Save simple diagnostics to inspect differential-sign behavior."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if df.empty or 'distance' not in df.columns or 'delta_rssi_signed' not in df.columns:
+        return
+
+    # Signed differential RSSI vs distance
+    plt.figure(figsize=(8, 5))
+    if 'vwc' in df.columns:
+        for vwc, g in sorted(df.groupby('vwc'), key=lambda x: x[0]):
+            plt.scatter(g['distance'], g['delta_rssi_signed'], s=14, alpha=0.65, label=f'VWC {vwc}%')
+        plt.legend(ncol=2, fontsize=8)
+    else:
+        plt.scatter(df['distance'], df['delta_rssi_signed'], s=14, alpha=0.65)
+    plt.axhline(0.0, linestyle='--', linewidth=1.0)
+    plt.xlabel('Distance [m]')
+    plt.ylabel('Signed differential RSSI [dB]')
+    plt.title(f'{prefix}: signed differential RSSI vs distance')
+    plt.grid(True, alpha=0.25)
+    _savefig(out_dir / f'{prefix}_signed_delta_vs_distance.png')
+
+    # Absolute differential RSSI vs distance
+    plt.figure(figsize=(8, 5))
+    if 'vwc' in df.columns:
+        for vwc, g in sorted(df.groupby('vwc'), key=lambda x: x[0]):
+            plt.scatter(g['distance'], g['delta_rssi'], s=14, alpha=0.65, label=f'VWC {vwc}%')
+        plt.legend(ncol=2, fontsize=8)
+    else:
+        plt.scatter(df['distance'], df['delta_rssi'], s=14, alpha=0.65)
+    plt.xlabel('Distance [m]')
+    plt.ylabel('Absolute differential RSSI [dB]')
+    plt.title(f'{prefix}: absolute differential RSSI vs distance')
+    plt.grid(True, alpha=0.25)
+    _savefig(out_dir / f'{prefix}_abs_delta_vs_distance.png')
+
+    # Histogram of signed differential values
+    plt.figure(figsize=(7, 4.5))
+    plt.hist(df['delta_rssi_signed'].to_numpy(), bins=40, alpha=0.8)
+    plt.axvline(0.0, linestyle='--', linewidth=1.0)
+    plt.xlabel('Signed differential RSSI [dB]')
+    plt.ylabel('Count')
+    plt.title(f'{prefix}: signed differential RSSI distribution')
+    plt.grid(True, alpha=0.25)
+    _savefig(out_dir / f'{prefix}_signed_delta_hist.png')
+
+    # Median trend by distance and VWC when available
+    if 'vwc' in df.columns:
+        plt.figure(figsize=(8, 5))
+        med = df.groupby(['vwc', 'distance'], as_index=False)['delta_rssi'].median()
+        for vwc, g in sorted(med.groupby('vwc'), key=lambda x: x[0]):
+            g = g.sort_values('distance')
+            plt.plot(g['distance'], g['delta_rssi'], marker='o', linewidth=1.2, markersize=3, label=f'VWC {vwc}%')
+        plt.xlabel('Distance [m]')
+        plt.ylabel('Median absolute differential RSSI [dB]')
+        plt.title(f'{prefix}: median |ΔRSSI| by distance and VWC')
+        plt.grid(True, alpha=0.25)
+        plt.legend(ncol=2, fontsize=8)
+        _savefig(out_dir / f'{prefix}_median_abs_delta_by_vwc.png')
 
 def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
     """Process data for a single tag at a specific depth."""
@@ -245,8 +317,12 @@ def prepare_differential_dry_data():
     
     print(f"[DEBUG] Using RSSI columns: {rssi_shallow_col} - {rssi_deep_col}")
     
-    # Calculate differential RSSI
-    df_diff["delta_rssi"] = df_diff[rssi_shallow_col] - df_diff[rssi_deep_col]
+    # Calculate differential RSSI.
+    # We keep the signed version for diagnostics, but use the absolute magnitude as the
+    # training target to avoid sign-mismatch pathologies between measurements and the
+    # attenuation-only differential model.
+    df_diff["delta_rssi_signed"] = df_diff[rssi_shallow_col] - df_diff[rssi_deep_col]
+    df_diff["delta_rssi"] = np.abs(df_diff["delta_rssi_signed"])
     
     # Calculate combined empirical uncertainty
     sigma_shallow_col = rssi_shallow_col.replace('rssi_mean', 'sigma_obs_emp')
@@ -260,7 +336,7 @@ def prepare_differential_dry_data():
     essential_cols = [
         "distance", "antenna", "power_dbm", "frequencyMHz", 
         "lambda_shallow",  # Changed from "lambda"
-        "delta_rssi", "sigma_delta_emp"
+        "delta_rssi", "delta_rssi_signed", "sigma_delta_emp"
     ]
     
     # Add depth difference
@@ -352,8 +428,12 @@ def prepare_differential_wet_data():
     
     print(f"[DEBUG] Using RSSI columns: {rssi_shallow_col} - {rssi_deep_col}")
     
-    # Calculate differential RSSI
-    df_diff["delta_rssi"] = df_diff[rssi_shallow_col] - df_diff[rssi_deep_col]
+    # Calculate differential RSSI.
+    # We keep the signed version for diagnostics, but use the absolute magnitude as the
+    # training target to avoid sign-mismatch pathologies between measurements and the
+    # attenuation-only differential model.
+    df_diff["delta_rssi_signed"] = df_diff[rssi_shallow_col] - df_diff[rssi_deep_col]
+    df_diff["delta_rssi"] = np.abs(df_diff["delta_rssi_signed"])
     
     # Calculate combined empirical uncertainty
     sigma_shallow_col = rssi_shallow_col.replace('rssi_mean', 'sigma_obs_emp')
@@ -368,7 +448,7 @@ def prepare_differential_wet_data():
         "distance", "antenna", "power_dbm", "frequencyMHz", 
         "vwc",  # Keep VWC for wet data
         "lambda_shallow",  # Use suffixed name
-        "delta_rssi", "sigma_delta_emp"
+        "delta_rssi", "delta_rssi_signed", "sigma_delta_emp"
     ]
     
     # Add depth difference
@@ -439,6 +519,7 @@ if __name__ == "__main__":
     if args.mode in ["dry", "both"]:
         print("Processing differential dry data...")
         df_dry = prepare_differential_dry_data()
+        plot_differential_diagnostics(df_dry, Path(args.out_dir), "differential_dry")
         df_dry.to_csv("processed_differential_dry_data.csv", index=False)
         print(f"Saved {len(df_dry)} rows to processed_differential_dry_data.csv")
         
@@ -453,6 +534,7 @@ if __name__ == "__main__":
     if args.mode in ["wet", "both"]:
         print("Processing differential wet data...")
         df_wet = prepare_differential_wet_data()
+        plot_differential_diagnostics(df_wet, Path(args.out_dir), "differential_wet")
         df_wet.to_csv("processed_differential_wet_data.csv", index=False)
         print(f"Saved {len(df_wet)} rows to processed_differential_wet_data.csv")
         

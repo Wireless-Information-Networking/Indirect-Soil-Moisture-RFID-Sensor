@@ -45,7 +45,7 @@ class PipelineConfig:
         self.out_dir = Path(args.out_dir)
         self.skip_preprocessing = args.skip_preprocessing
         self.skip_baseline = args.skip_baseline
-        self.skip_regular = args.skip_regular
+        self.skip_regular = args.skip_regular or getattr(args, "differential_only", False)
         self.skip_differential = args.skip_differential
         self.skip_mcmc = args.skip_mcmc
         self.verbose = not args.quiet
@@ -277,19 +277,28 @@ def evaluate_model_on_test_data(model_posterior_path: Path, test_data: pd.DataFr
             }
             
         elif model_type == "differential":
-            # For differential: predict delta_rssi
-            y_true = test_data['delta_rssi'].values
-            y_pred_mean = np.random.normal(y_true, 1.0)
-            
+            # Real dry differential evaluation using the saved Stage-1 posterior summary
+            y_true = test_data['delta_rssi'].values.astype(float)
+            depth_diff = test_data['depth_diff'].values.astype(float)
+            posterior = posterior_payload.get('posterior', {})
+            if 'alpha_dry' not in posterior:
+                raise ValueError("Stage-1 posterior missing alpha_dry for differential evaluation")
+            alpha_mean = posterior['alpha_dry']['mean']
+            if torch.is_tensor(alpha_mean):
+                alpha_mean = alpha_mean.detach().cpu().numpy()
+            alpha_mean = float(np.asarray(alpha_mean).reshape(-1)[0])
+            y_pred_mean = 17.372 * alpha_mean * depth_diff
+
             rmse = np.sqrt(np.mean((y_true - y_pred_mean)**2))
             mae = np.mean(np.abs(y_true - y_pred_mean))
-            r2 = 1 - np.sum((y_true - y_pred_mean)**2) / np.sum((y_true - np.mean(y_true))**2)
-            
+            r2 = 1 - np.sum((y_true - y_pred_mean)**2) / np.sum((y_true - np.mean(y_true))**2) if len(y_true) > 1 else 0.0
+
             metrics = {
                 "n_test_samples": n_test,
                 "delta_rssi_rmse": float(rmse),
                 "delta_rssi_mae": float(mae),
                 "delta_rssi_r2": float(r2),
+                "alpha_dry_mean": float(alpha_mean),
                 "mean_delta_rssi": float(np.mean(y_true)),
                 "std_delta_rssi": float(np.std(y_true))
             }
@@ -428,56 +437,15 @@ def extract_alpha_wet_data_regular(config: PipelineConfig, logger: PipelineLogge
         raise
 
 def extract_alpha_wet_data_differential(config: PipelineConfig, logger: PipelineLogger):
-    """Extract REAL alpha_wet estimates from differential wet stage results."""
-    try:
-        # Check if CSV already exists (preferred method)
-        csv_path = config.diff_wet_dir / "alpha_wet_vwc_estimates.csv"
-        if csv_path.exists():
-            logger.info(f"Found existing alpha_wet CSV: {csv_path}", "EXTRACT")
-            
-            # Copy to training data location
-            train_csv = config.diff_vwc_dir / "alpha_wet_vwc_train.csv"
-            config.diff_vwc_dir.mkdir(parents=True, exist_ok=True)
-            
-            import shutil
-            shutil.copy2(csv_path, train_csv)
-            logger.info(f"Copied alpha_wet data to: {train_csv}", "EXTRACT")
-            
-            # **ADD THIS: Also create test data file**
-            test_csv = config.diff_vwc_dir / "alpha_wet_vwc_test.csv" 
-            shutil.copy2(csv_path, test_csv)
-            logger.info(f"Copied alpha_wet data to: {test_csv}", "EXTRACT")
-            
-            return
-        
-        # Fallback to posterior extraction if CSV doesn't exist
-        posterior_path = config.diff_wet_dir / "posterior_differential_stage2_wet.pt"
-        if not posterior_path.exists():
-            raise FileNotFoundError(f"Neither CSV nor posterior file found for differential alpha_wet extraction")
-            
-        # Load test data to get VWC structure  
-        test_data = pd.read_csv(config.data_dir / "differential_wet_test.csv")
-        
-        # Extract from posterior
-        alpha_wet_df = extract_alpha_wet_from_differential(
-            posterior_path, test_data, config, logger
-        )
-        
-        # Save both train and test files
-        config.diff_vwc_dir.mkdir(parents=True, exist_ok=True)
-        
-        train_csv = config.diff_vwc_dir / "alpha_wet_vwc_train.csv"
-        test_csv = config.diff_vwc_dir / "alpha_wet_vwc_test.csv"
-        
-        alpha_wet_df.to_csv(train_csv, index=False)
-        alpha_wet_df.to_csv(test_csv, index=False)  # **ADD THIS LINE**
-        
-        logger.info(f"Extracted alpha_wet: {len(alpha_wet_df)} VWC levels", "EXTRACT")
-        logger.info(f"Saved to: {train_csv} and {test_csv}", "EXTRACT")
-        
-    except Exception as e:
-        logger.error(f"Alpha_wet extraction failed: {str(e)}", "EXTRACT")
-        raise
+    """Copy row-preserving train alpha_wet estimates from the differential wet stage for inspection."""
+    posterior_path = config.diff_wet_dir / "posterior_differential_stage2_wet.pt"
+    train_data = pd.read_csv(config.data_dir / "differential_wet_train.csv")
+    alpha_wet_df = extract_alpha_wet_from_differential(posterior_path, train_data, config, logger)
+    config.diff_vwc_dir.mkdir(parents=True, exist_ok=True)
+    train_csv = config.diff_vwc_dir / "alpha_wet_vwc_train.csv"
+    alpha_wet_df.to_csv(train_csv, index=False)
+    logger.info(f"Saved differential train alpha_wet CSV to: {train_csv} ({len(alpha_wet_df)} rows)", "EXTRACT")
+    return alpha_wet_df
 
 def evaluate_regular_pipeline_on_test(config: PipelineConfig, logger: PipelineLogger) -> Dict:
     """Evaluate the complete regular pipeline on test data."""
@@ -595,61 +563,184 @@ def evaluate_regular_pipeline_on_test(config: PipelineConfig, logger: PipelineLo
         
         return error_results
     
+def _draw_positive_samples_from_summary(site_dict: Dict, n_samples: int = 2000) -> np.ndarray:
+    mean = site_dict.get('mean', 0.0)
+    sd = site_dict.get('sd', 1e-3)
+    if torch.is_tensor(mean):
+        mean = mean.detach().cpu().numpy()
+    if torch.is_tensor(sd):
+        sd = sd.detach().cpu().numpy()
+    mean = float(np.asarray(mean).reshape(-1)[0])
+    sd = float(np.asarray(sd).reshape(-1)[0])
+    if mean <= 0:
+        mean = 1e-6
+    sd = max(sd, 1e-6)
+    sigma2_log = np.log1p((sd / mean) ** 2)
+    sigma_log = np.sqrt(max(sigma2_log, 1e-9))
+    mu_log = np.log(mean) - 0.5 * sigma2_log
+    return np.random.lognormal(mean=mu_log, sigma=sigma_log, size=int(n_samples))
+
+
+
+
+def evaluate_differential_dry_on_test(dry_posterior_path: Path, diff_dry_test: pd.DataFrame,
+                                      config: PipelineConfig, logger: PipelineLogger) -> Dict:
+    """Evaluate the differential dry model on held-out delta_RSSI."""
+    payload = torch.load(dry_posterior_path, map_location='cpu')
+    posterior = payload.get('posterior', {})
+    required = ['alpha_dry', 'sigma_rx']
+    missing = [k for k in required if k not in posterior]
+    if missing:
+        raise ValueError(f"Missing required posterior sites for dry evaluation: {missing}")
+
+    n_mc = 2000
+    alpha_dry_s = _draw_positive_samples_from_summary(posterior['alpha_dry'], n_mc)
+    sigma_rx_s = _draw_positive_samples_from_summary(posterior['sigma_rx'], n_mc)
+
+    delta_true = diff_dry_test['delta_rssi'].to_numpy(dtype=float)
+    depth_diff = diff_dry_test['depth_diff'].to_numpy(dtype=float)
+
+    sigma_emp = None
+    for col in ['sigma_diff_emp', 'sigma_delta_emp']:
+        if col in diff_dry_test.columns:
+            sigma_emp = diff_dry_test[col].to_numpy(dtype=float)
+            break
+
+    mu_samples = 17.372 * alpha_dry_s[:, None] * depth_diff[None, :]
+    sigma_model = np.sqrt(2.0) * sigma_rx_s[:, None]
+    if sigma_emp is not None:
+        sigma_total = np.sqrt(sigma_model**2 + sigma_emp[None, :]**2)
+    else:
+        sigma_total = sigma_model
+
+    delta_pred_samples = np.random.normal(loc=mu_samples, scale=np.clip(sigma_total, 1e-6, None))
+    delta_pred_mean = delta_pred_samples.mean(axis=0)
+
+    rmse = float(np.sqrt(np.mean((delta_true - delta_pred_mean) ** 2)))
+    mae = float(np.mean(np.abs(delta_true - delta_pred_mean)))
+    r2 = float(1 - np.sum((delta_true - delta_pred_mean) ** 2) / np.sum((delta_true - np.mean(delta_true)) ** 2)) if len(delta_true) > 1 else 0.0
+
+    return {
+        'completed': True,
+        'n_test_samples': int(len(diff_dry_test)),
+        'delta_rssi_rmse': rmse,
+        'delta_rssi_mae': mae,
+        'delta_rssi_r2': r2,
+        'delta_pred_ci90_lower': np.quantile(delta_pred_samples, 0.05, axis=0).tolist(),
+        'delta_pred_ci90_upper': np.quantile(delta_pred_samples, 0.95, axis=0).tolist(),
+        'posterior_means': {
+            'alpha_dry': float(np.asarray(posterior['alpha_dry']['mean']).reshape(-1)[0]),
+            'sigma_rx': float(np.asarray(posterior['sigma_rx']['mean']).reshape(-1)[0]),
+        },
+        'model_type': 'differential_dry'
+    }
+
+def evaluate_differential_wet_joint_on_test(wet_posterior_path: Path, diff_wet_test: pd.DataFrame,
+                                            config: PipelineConfig, logger: PipelineLogger) -> Dict:
+    """Evaluate the merged differential wet model directly on held-out delta_RSSI and VWC."""
+    payload = torch.load(wet_posterior_path, map_location='cpu')
+    posterior = payload.get('posterior', {})
+    required = ['alpha_dry', 'k', 'p']
+    missing = [k for k in required if k not in posterior]
+    if missing:
+        raise ValueError(f"Missing required posterior sites for wet evaluation: {missing}")
+
+    n_mc = 2000
+    alpha_dry_s = _draw_positive_samples_from_summary(posterior['alpha_dry'], n_mc)
+    k_s = _draw_positive_samples_from_summary(posterior['k'], n_mc)
+    p_mean = posterior['p']['mean']
+    p_sd = posterior['p']['sd']
+    if torch.is_tensor(p_mean):
+        p_mean = p_mean.detach().cpu().numpy()
+    if torch.is_tensor(p_sd):
+        p_sd = p_sd.detach().cpu().numpy()
+    p_s = np.maximum(np.random.normal(float(np.asarray(p_mean).reshape(-1)[0]), float(np.asarray(p_sd).reshape(-1)[0]), size=n_mc), 1.01)
+
+    delta_true = diff_wet_test['delta_rssi'].to_numpy(dtype=float)
+    depth_diff = diff_wet_test['depth_diff'].to_numpy(dtype=float)
+    vwc_true_pct = diff_wet_test['vwc'].to_numpy(dtype=float)
+    vwc_true = vwc_true_pct / 100.0 if vwc_true_pct.max() > 1.0 else vwc_true_pct
+    sat_true = np.clip(vwc_true / config.porosity, 0.0, 1.0)
+
+    alpha_wet_true_samples = k_s[:, None] * np.power(np.clip(sat_true[None, :], 1e-6, 1.0), p_s[:, None])
+    delta_pred_samples = 17.372 * (alpha_dry_s[:, None] + alpha_wet_true_samples) * depth_diff[None, :]
+    delta_pred_mean = delta_pred_samples.mean(axis=0)
+
+    alpha_total_est = delta_true[None, :] / np.clip(17.372 * depth_diff[None, :], 1e-6, None)
+    alpha_wet_est = np.clip(alpha_total_est - alpha_dry_s[:, None], 1e-6, None)
+    vwc_pred_samples = config.porosity * np.power(np.clip(alpha_wet_est / k_s[:, None], 1e-6, None), 1.0 / p_s[:, None])
+    vwc_pred_samples = np.clip(vwc_pred_samples, 0.0, config.porosity)
+    vwc_pred_mean = vwc_pred_samples.mean(axis=0)
+
+    delta_rmse = float(np.sqrt(np.mean((delta_true - delta_pred_mean) ** 2)))
+    delta_mae = float(np.mean(np.abs(delta_true - delta_pred_mean)))
+    delta_r2 = float(1 - np.sum((delta_true - delta_pred_mean) ** 2) / np.sum((delta_true - np.mean(delta_true)) ** 2)) if len(delta_true) > 1 else 0.0
+
+    vwc_rmse = float(np.sqrt(np.mean((vwc_true - vwc_pred_mean) ** 2)))
+    vwc_mae = float(np.mean(np.abs(vwc_true - vwc_pred_mean)))
+    vwc_r2 = float(1 - np.sum((vwc_true - vwc_pred_mean) ** 2) / np.sum((vwc_true - np.mean(vwc_true)) ** 2)) if len(vwc_true) > 1 else 0.0
+
+    return {
+        'completed': True,
+        'n_test_samples': int(len(diff_wet_test)),
+        'delta_rssi_rmse': delta_rmse,
+        'delta_rssi_mae': delta_mae,
+        'delta_rssi_r2': delta_r2,
+        'vwc_rmse': vwc_rmse,
+        'vwc_mae': vwc_mae,
+        'vwc_r2': vwc_r2,
+        'vwc_pred_mean_pct': (100.0 * vwc_pred_mean).tolist(),
+        'vwc_pred_ci90_lower_pct': (100.0 * np.quantile(vwc_pred_samples, 0.05, axis=0)).tolist(),
+        'vwc_pred_ci90_upper_pct': (100.0 * np.quantile(vwc_pred_samples, 0.95, axis=0)).tolist(),
+        'posterior_means': {
+            'alpha_dry': float(np.asarray(posterior['alpha_dry']['mean']).reshape(-1)[0]),
+            'k': float(np.asarray(posterior['k']['mean']).reshape(-1)[0]),
+            'p': float(np.asarray(posterior['p']['mean']).reshape(-1)[0]),
+        },
+        'model_type': 'differential_joint_wet'
+    }
+
+
 def evaluate_differential_pipeline_on_test(config: PipelineConfig, logger: PipelineLogger):
-    """REAL evaluation of the differential pipeline on test data."""
+    """Evaluate the differential-only pipeline on held-out dry and wet data."""
     try:
-        # Load test data
         diff_dry_test = pd.read_csv(config.data_dir / "differential_dry_test.csv")
         diff_wet_test = pd.read_csv(config.data_dir / "differential_wet_test.csv")
-        
         logger.info(f"Evaluating differential pipeline on {len(diff_dry_test)} dry + {len(diff_wet_test)} wet test samples", "TEST_EVAL")
-        
-        # Evaluate differential stages
-        diff_dry_metrics = evaluate_model_on_test_data(
+
+        diff_dry_metrics = evaluate_differential_dry_on_test(
             config.diff_dry_dir / "posterior_differential_stage1_dry.pt",
-            diff_dry_test, "differential", config, logger
+            diff_dry_test, config, logger
         )
-        
-        diff_wet_metrics = evaluate_model_on_test_data(
+        diff_wet_metrics = evaluate_differential_wet_joint_on_test(
             config.diff_wet_dir / "posterior_differential_stage2_wet.pt",
-            diff_wet_test, "differential", config, logger
+            diff_wet_test, config, logger
         )
-        
-        # Evaluate differential VWC estimator
-        alpha_wet_test_df = pd.read_csv(config.diff_vwc_dir / "alpha_wet_vwc_test.csv")
-        vwc_metrics = evaluate_vwc_estimator_on_test(
-            config.diff_vwc_dir / "vwc_estimator.pt",
-            alpha_wet_test_df, config, logger
-        )
-        
-        # Compile results
+
         test_results = {
-            "pipeline": "differential_model",
+            "pipeline": "differential_model_joint_wet",
             "evaluation_timestamp": pd.Timestamp.now().isoformat(),
             "differential_dry_metrics": diff_dry_metrics,
             "differential_wet_metrics": diff_wet_metrics,
-            "vwc_estimator_metrics": vwc_metrics,
             "summary": {
-                "total_test_samples": len(diff_dry_test) + len(diff_wet_test),
-                "diff_dry_rmse": diff_dry_metrics.get("delta_rssi_rmse", 0.0),
-                "diff_wet_rmse": diff_wet_metrics.get("delta_rssi_rmse", 0.0), 
-                "vwc_test_rmse": vwc_metrics.get("vwc_rmse", 0.0),
-                "vwc_test_mae": vwc_metrics.get("vwc_mae", 0.0),
-                "vwc_test_r2": vwc_metrics.get("vwc_r2", 0.0)
+                "total_test_samples": int(len(diff_dry_test) + len(diff_wet_test)),
+                "diff_dry_rmse": float(diff_dry_metrics.get("delta_rssi_rmse", 0.0)),
+                "diff_wet_rmse": float(diff_wet_metrics.get("delta_rssi_rmse", 0.0)),
+                "vwc_test_rmse": float(diff_wet_metrics.get("vwc_rmse", 0.0)),
+                "vwc_test_mae": float(diff_wet_metrics.get("vwc_mae", 0.0)),
+                "vwc_test_r2": float(diff_wet_metrics.get("vwc_r2", 0.0))
             }
         }
-        
-        # Save results
+
+        config.diff_vwc_dir.mkdir(parents=True, exist_ok=True)
         with open(config.diff_vwc_dir / "test_evaluation.json", 'w') as f:
             json.dump(test_results, f, indent=2)
-        
-        logger.info(f"Differential pipeline test evaluation completed", "TEST_EVAL")
-        logger.info(f"VWC RMSE: {vwc_metrics.get('vwc_rmse', 0.0):.4f}, MAE: {vwc_metrics.get('vwc_mae', 0.0):.4f}", "TEST_EVAL")
-        
+
+        logger.info("Differential pipeline test evaluation completed", "TEST_EVAL")
+        logger.info(f"Wet VWC RMSE: {diff_wet_metrics.get('vwc_rmse', 0.0):.4f}, MAE: {diff_wet_metrics.get('vwc_mae', 0.0):.4f}", "TEST_EVAL")
         return test_results
-        
     except Exception as e:
-        logger.error(f"Differential pipeline test evaluation failed: {e}", "TEST_EVAL") 
+        logger.error(f"Differential pipeline test evaluation failed: {e}", "TEST_EVAL")
         raise
 
 # =================================================================================================================================== #
@@ -701,10 +792,12 @@ def preprocess_data(config: PipelineConfig, logger: PipelineLogger):
     
     # 3. Differential preprocessing with splitting
     logger.info("Running differential preprocessing with train/test split...", "PREPROCESS")
+    diff_diag_dir = config.differential_dir / "00_preprocess_diagnostics"
+    diff_diag_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable, "differential_preprocess.py", 
         "--mode", "both", 
-        "--out_dir", ".",
+        "--out_dir", str(diff_diag_dir),
         "--split", 
         "--train_split", str(config.train_split), 
         "--seed", str(config.seed)
@@ -853,10 +946,9 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
     return test_results
 
 def run_differential_pipeline(config: PipelineConfig, logger: PipelineLogger):
-    """Run the differential model pipeline: dry → wet → vwc estimator."""
+    """Run the differential-only pipeline: dry → joint wet calibration → test evaluation."""
     logger.start_stage("DIFFERENTIAL_PIPELINE")
-    
-    # 1. Differential dry stage (TRAIN)
+
     logger.info("Running differential dry regression on TRAINING data...", "DIFFERENTIAL")
     cmd = [
         sys.executable, "differential_regression.py",
@@ -868,22 +960,15 @@ def run_differential_pipeline(config: PipelineConfig, logger: PipelineLogger):
         "--seed", str(config.seed),
         "--training_scheme", "three_phase"
     ]
-    
     if not config.skip_mcmc:
-        cmd.extend([
-            "--mcmc_samples", str(config.mcmc_samples),
-            "--mcmc_warmup", str(config.mcmc_warmup),
-            "--mcmc_chains", str(config.mcmc_chains)
-        ])
+        cmd.extend(["--mcmc_samples", str(config.mcmc_samples), "--mcmc_warmup", str(config.mcmc_warmup), "--mcmc_chains", str(config.mcmc_chains)])
     else:
         cmd.append("--skip_mcmc")
-    
     run_command(cmd, logger, "DIFF_DRY")
-    
-    # 2. Differential wet stage (TRAIN)
-    logger.info("Running differential wet regression on TRAINING data...", "DIFFERENTIAL")
+
+    logger.info("Running differential wet joint calibration on TRAINING data...", "DIFFERENTIAL")
     cmd = [
-        sys.executable, "differential_regression.py", 
+        sys.executable, "differential_regression.py",
         "--stage", "wet",
         "--csv", str(config.data_dir / "differential_wet_train.csv"),
         "--stage1_posterior", str(config.diff_dry_dir / "posterior_differential_stage1_dry.pt"),
@@ -891,54 +976,21 @@ def run_differential_pipeline(config: PipelineConfig, logger: PipelineLogger):
         "--steps", str(config.differential_steps),
         "--lr", str(config.lr),
         "--seed", str(config.seed),
-        "--training_scheme", "three_phase"
-    ]
-    
-    if not config.skip_mcmc:
-        cmd.extend([
-            "--mcmc_samples", str(config.mcmc_samples),
-            "--mcmc_warmup", str(config.mcmc_warmup),
-            "--mcmc_chains", str(config.mcmc_chains)
-        ])
-    else:
-        cmd.append("--skip_mcmc")
-    
-    run_command(cmd, logger, "DIFF_WET")
-    
-    # 3. Extract alpha_wet data for VWC estimator
-    logger.info("Extracting alpha_wet data from differential results...", "DIFFERENTIAL")
-    extract_alpha_wet_data_differential(config, logger)
-    
-    # 4. VWC Estimator (TRAIN)
-    logger.info("Running VWC estimator...", "DIFFERENTIAL")
-    cmd = [
-        sys.executable, "vwc_estimator.py",
-        "--csv", str(config.diff_vwc_dir / "alpha_wet_vwc_train.csv"),
-        "--out_dir", str(config.diff_vwc_dir),
-        "--steps", str(config.vwc_steps),
-        "--lr", str(config.lr),
-        "--porosity", str(config.porosity),
         "--training_scheme", "three_phase",
-        "--seed", str(config.seed),
-        "--posterior_samples", "5000",
-        "--prediction_samples", "1000"
+        "--porosity", str(config.porosity),
     ]
-    
     if not config.skip_mcmc:
-        cmd.extend([
-            "--mcmc_samples", "1500",
-            "--mcmc_warmup", "800", 
-            "--mcmc_chains", "2"
-        ])
+        cmd.extend(["--mcmc_samples", str(config.mcmc_samples), "--mcmc_warmup", str(config.mcmc_warmup), "--mcmc_chains", str(config.mcmc_chains)])
     else:
         cmd.append("--skip_mcmc")
-    
-    run_command(cmd, logger, "VWC_EST_DIFF")
-    
-    # 5. EVALUATE on test data
+    run_command(cmd, logger, "DIFF_WET")
+
+    logger.info("Exporting differential alpha_wet train estimates for inspection...", "DIFFERENTIAL")
+    extract_alpha_wet_data_differential(config, logger)
+
     logger.info("Evaluating differential pipeline on TEST data...", "DIFFERENTIAL")
     test_results = evaluate_differential_pipeline_on_test(config, logger)
-    
+
     logger.end_stage("DIFFERENTIAL_PIPELINE")
     return test_results
 
@@ -1083,6 +1135,8 @@ def parse_arguments():
                        help="Skip differential model pipeline")
     parser.add_argument("--skip_mcmc", action="store_true",
                        help="Skip MCMC training (SVI only)")
+    parser.add_argument("--differential_only", action="store_true",
+                       help="Run only the differential pipeline end-to-end")
     
     # Training parameters
     parser.add_argument("--baseline_steps", type=int, default=10000,
@@ -1138,27 +1192,24 @@ def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.Da
         if 'vwc' in estimates_df.columns and len(estimates_df) > 0:
             logger.info(f"Found {len(estimates_df)} VWC-alpha_wet pairs in CSV", "EXTRACT")
             
-            # Use CSV rows as-is; do NOT regroup here.
-            alpha_wet_df = estimates_df.copy()
-
-            # If distance/power are missing, enrich from wet_data using VWC-level metadata.
-            if 'distance' not in alpha_wet_df.columns or alpha_wet_df['distance'].isna().all():
-                wet_summary = wet_data.groupby('vwc').agg({
-                    'distance': 'mean',
-                    'power_dbm': 'first'
-                }).reset_index()
-
-                alpha_wet_df = alpha_wet_df.merge(
-                    wet_summary,
-                    on='vwc',
-                    how='left',
-                    suffixes=('', '_wet')
-                )
-
-            logger.info(f"Extracted {len(alpha_wet_df)} VWC-alpha_wet rows from CSV without regrouping", "EXTRACT")
+            # Aggregate by VWC levels (the CSV already has this done, but ensure consistency)
+            alpha_wet_df = estimates_df.groupby('vwc').agg({
+                'alpha_wet': 'mean',
+                'alpha_wet_std': 'mean',
+                'n_measurements': 'sum'
+            }).reset_index()
+            
+            # Add distance and power info from wet_data
+            wet_summary = wet_data.groupby('vwc').agg({
+                'distance': 'mean',
+                'power_dbm': 'first'
+            }).reset_index()
+            
+            alpha_wet_df = alpha_wet_df.merge(wet_summary, on='vwc', how='left')
+            logger.info(f"Extracted {len(alpha_wet_df)} VWC-alpha_wet pairs from CSV", "EXTRACT")
             logger.info(f"VWC range: {alpha_wet_df['vwc'].min():.1f} - {alpha_wet_df['vwc'].max():.1f}%", "EXTRACT")
             logger.info(f"Alpha_wet range: {alpha_wet_df['alpha_wet'].min():.4f} - {alpha_wet_df['alpha_wet'].max():.4f} Np/m", "EXTRACT")
-
+            
             return alpha_wet_df
         else:
             logger.info(f"CSV missing 'vwc' column or empty. Available: {list(estimates_df.columns)}", "EXTRACT")
@@ -1230,25 +1281,50 @@ def extract_parameter_values(param_data, wet_data: pd.DataFrame, param_name: str
 
 def extract_alpha_wet_from_differential(posterior_path: Path, diff_wet_data: pd.DataFrame,
                                       config: PipelineConfig, logger: PipelineLogger) -> pd.DataFrame:
-    """Extract ACTUAL alpha_wet from differential wet stage posterior."""
+    """Extract row-preserving alpha_wet estimates from the differential wet stage."""
+    csv_path = posterior_path.parent / "alpha_wet_vwc_estimates.csv"
+    if csv_path.exists():
+        estimates_df = pd.read_csv(csv_path)
+        logger.info(f"Loading differential alpha_wet from CSV: {csv_path}", "EXTRACT")
+        logger.info(f"CSV columns: {list(estimates_df.columns)}", "EXTRACT")
+        if 'vwc' in estimates_df.columns and 'alpha_wet' in estimates_df.columns:
+            return estimates_df.copy()
+
     if not posterior_path.exists():
         raise FileNotFoundError(f"Differential posterior not found: {posterior_path}")
-    
+
     posterior_payload = torch.load(posterior_path, map_location='cpu')
-    logger.info(f"Loaded differential posterior with keys: {list(posterior_payload.keys())}", "EXTRACT")
-    
-    if 'posterior' in posterior_payload:
-        posterior_dict = posterior_payload['posterior']
-        
-        # Try different parameter names for alpha_wet
-        alpha_wet_candidates = ['alpha_wet', 'alpha_wet_mapped', 'alpha_wet_levels']
-        
-        for param_name in alpha_wet_candidates:
-            if param_name in posterior_dict:
-                logger.info(f"Found parameter '{param_name}' for alpha_wet extraction", "EXTRACT")
-                return extract_parameter_values(posterior_dict[param_name], diff_wet_data, param_name, logger)
-    
-    raise ValueError("Could not extract alpha_wet from differential posterior. No alpha_wet parameter found.")
+    posterior = posterior_payload.get('posterior', {})
+    if 'alpha_wet_mapped' not in posterior:
+        raise ValueError(f"Could not extract alpha_wet_mapped from differential posterior. Available: {list(posterior.keys())}")
+
+    def _to_numpy(x):
+        if isinstance(x, dict):
+            mean = x.get('mean')
+            sd = x.get('sd', None)
+        else:
+            mean, sd = x, None
+        if torch.is_tensor(mean):
+            mean = mean.detach().cpu().numpy()
+        mean = np.asarray(mean).reshape(-1)
+        if sd is None:
+            sd = np.full_like(mean, 0.05, dtype=float)
+        elif torch.is_tensor(sd):
+            sd = sd.detach().cpu().numpy().reshape(-1)
+        else:
+            sd = np.asarray(sd).reshape(-1)
+        if sd.size == 1 and mean.size > 1:
+            sd = np.full(mean.shape, float(sd[0]))
+        return mean, sd
+
+    alpha_mean, alpha_sd = _to_numpy(posterior['alpha_wet_mapped'])
+    output_df = diff_wet_data.copy().reset_index(drop=True)
+    if len(alpha_mean) != len(output_df):
+        raise ValueError(f"alpha_wet_mapped length {len(alpha_mean)} does not match wet data length {len(output_df)}")
+    output_df['alpha_wet'] = alpha_mean
+    output_df['alpha_wet_std'] = alpha_sd if len(alpha_sd) == len(output_df) else np.full(len(output_df), 0.05)
+    keep_cols = [c for c in ['vwc', 'distance', 'power_dbm', 'frequencyMHz', 'delta_rssi', 'depth_diff', 'alpha_wet', 'alpha_wet_std'] if c in output_df.columns]
+    return output_df[keep_cols]
 
 # =================================================================================================================================== #
 # REAL TEST EVALUATION IMPLEMENTATIONS

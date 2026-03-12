@@ -115,15 +115,20 @@ def prepare_vwc_tensors(df: pd.DataFrame, porosity: float = DEFAULT_POROSITY, ve
 # =============================================================================
 # Forward models
 # =============================================================================
-
 def delta_alpha_vwc_model_power(
     vwc_fraction: torch.Tensor,
     k: torch.Tensor,
     p: torch.Tensor,
     porosity: float = DEFAULT_POROSITY,
 ) -> torch.Tensor:
-    s = (vwc_fraction / porosity).clamp(min=0.0, max=1.0)
-    return (k * torch.pow(s.clamp_min(EPS), p)).clamp_min(EPS)
+    """
+    Power model in dB scale: α_dB = 10 * p * log10(k * s)
+    where s = VWC/φ is the saturation ratio
+    """
+    s = (vwc_fraction / porosity).clamp(min=EPS, max=1.0)
+    # α_dB = 10 * p * log10(k * s)
+    log_term = torch.log10((k * s).clamp_min(EPS))
+    return (10.0 * p * log_term).clamp_min(EPS)
 
 
 def delta_alpha_vwc_model_quadratic(
@@ -144,17 +149,26 @@ def delta_alpha_vwc_model_quadratic(
 def model_vwc_attenuation_power(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
     n = len(vwc_obs)
 
-    k = pyro.sample("k", dist.LogNormal(torch.tensor(1.0), torch.tensor(0.6)))
+    # Updated priors for dB scale model
+    # k should be dimensionless and positive
+    k = pyro.sample("k", dist.LogNormal(torch.tensor(0.0), torch.tensor(1.0)))  # More spread for log scale
+    
+    # p is the slope parameter (should be positive for increasing relationship)
     p_raw = pyro.sample("p_raw", dist.Normal(torch.tensor(0.0), torch.tensor(0.5)))
     p = 1.0 + torch.nn.functional.softplus(p_raw)
     pyro.deterministic("p", p)
 
-    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.2)))
+    # Observation noise
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.5)))  # Larger for dB scale
 
     with pyro.plate("data", n):
         vwc_fraction = vwc_obs / 100.0 if float(vwc_obs.max()) > 1.0 else vwc_obs
         pred = delta_alpha_vwc_model_power(vwc_fraction, k, p, porosity)
-        total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2 + (0.05 * pred).clamp_min(0.0) ** 2)
+        
+        # Model uncertainty proportional to prediction magnitude (common in dB scale)
+        model_uncertainty = 0.05 * torch.abs(pred)  # 5% of prediction
+        total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2 + model_uncertainty**2)
+        
         pyro.sample("alpha_wet", dist.Normal(pred, total_std), obs=alpha_wet_obs)
 
 
@@ -316,14 +330,29 @@ def fit_mcmc_model(
 # =============================================================================
 
 def predict_vwc_from_alpha_power(alpha_wet, k_samples, p_samples, porosity=DEFAULT_POROSITY):
+    """
+    Inverse power model: given α_dB, solve for VWC
+    α_dB = 10 * p * log10(k * s)  =>  s = 10^(α_dB/(10*p)) / k
+    """
     alpha_wet = _tensor(alpha_wet).reshape(1, -1)
     k = _tensor(k_samples).reshape(-1, 1).clamp_min(EPS)
     p = _tensor(p_samples).reshape(-1, 1).clamp_min(EPS)
-    vwc = porosity * torch.pow((alpha_wet / k).clamp_min(EPS), 1.0 / p)
+    
+    # s = 10^(α_dB/(10*p)) / k
+    exponent = alpha_wet / (10.0 * p)
+    s = torch.pow(10.0, exponent) / k
+    s = s.clamp(min=0.0, max=1.0)
+    
+    # VWC = φ * s
+    vwc = porosity * s
     return vwc.clamp(min=0.0, max=porosity)
 
 
 def predict_alpha_from_vwc_power(vwc_true_pct, k_samples, p_samples, porosity=DEFAULT_POROSITY):
+    """
+    Forward power model: given VWC, predict α_dB
+    α_dB = 10 * p * log10(k * s)
+    """
     vwc_fraction = _tensor(vwc_true_pct) / 100.0
     k = _tensor(k_samples).reshape(-1, 1)
     p = _tensor(p_samples).reshape(-1, 1)
@@ -488,7 +517,7 @@ def plot_model_fit_comparison(
     x_sorted = x[order]
     y_sorted = y[order]
 
-    plt.scatter(x_sorted, y_sorted, s=24, alpha=0.55, label=r"Observed $\alpha_{wet}$")
+    plt.scatter(x_sorted, y_sorted, s=80, alpha=0.9, color='#2c3e50', edgecolors='white', linewidth=2, zorder=5, label=r"$\Delta \alpha (VWC)$")
 
     if alpha_pred_svi_samples is not None:
         svi = _tensor(alpha_pred_svi_samples).detach().cpu().numpy()
@@ -505,11 +534,12 @@ def plot_model_fit_comparison(
         mcmc_mean = np.mean(mcmc, axis=0)
         mcmc_lo = np.quantile(mcmc, 0.05, axis=0)
         mcmc_hi = np.quantile(mcmc, 0.95, axis=0)
-        plt.plot(x_sorted, mcmc_mean, linewidth=2, linestyle="--", label="MCMC mean")
-        plt.fill_between(x_sorted, mcmc_lo, mcmc_hi, alpha=0.18, label=r"MCMC 90\% CI")
+        # Make MCMC even more subtle with lighter colors and lower alpha
+        plt.plot(x_sorted, mcmc_mean, linewidth=2.5, linestyle="--", color='#8B0000', alpha=0.7, zorder=2, label="MCMC mean")
+        plt.fill_between(x_sorted, mcmc_lo, mcmc_hi, alpha=0.12, color='#8B0000', zorder=0, label=r"MCMC 90\% CI")
 
     plt.xlabel(r"VWC [\%]")
-    plt.ylabel(r"$\alpha_{wet}$ [Np/m]")
+    plt.ylabel(r"$\Delta \alpha (VWC)$ [Np/m]")
     plt.title(title)
     plt.grid(True, alpha=0.3)
     plt.legend()
@@ -1349,7 +1379,7 @@ def main():
                 alpha_pred_svi_samples=None,
                 alpha_pred_mcmc_samples=None if model_results["mcmc"] is None else model_results["mcmc"]["alpha_pred_samples"],
                 out_path=model_dir / "alpha_fit_mcmc.pdf",
-                title=fr"{model_name.title()} alpha_wet MCMC fit",
+                title=fr"{model_name.title()} $\Delta \alpha (VWC)$ MCMC fit",
             )
 
             if model_name == "power":

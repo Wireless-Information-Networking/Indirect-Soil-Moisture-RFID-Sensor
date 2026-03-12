@@ -405,7 +405,7 @@ def save_estimator_payload(path: Path, *, model_name: str, parameters: Dict, pos
 # =============================================================================
 
 def plot_training_curve(losses: List[float], out_path: Path, phase_ranges: Optional[List[Dict]] = None, title_suffix: str = ""):
-    plt.figure(figsize=(8, 4))
+    plt.figure(figsize=(6, 4))
     plt.plot(losses, linewidth=1.5)
     if phase_ranges:
         for phase in phase_ranges:
@@ -455,13 +455,13 @@ def plot_vwc_predictions_vs_observations(
     denom = np.sum((x - np.mean(x)) ** 2)
     r2 = 1.0 - np.sum((x - y) ** 2) / denom if denom > 0 else np.nan
 
-    plt.xlabel("Observed VWC [%]")
-    plt.ylabel("Predicted VWC [%]")
+    plt.xlabel(r"Observed VWC [\%]")
+    plt.ylabel(r"Predicted VWC [\%]")
     plt.title(title)
     plt.grid(True, alpha=0.3)
-    label = f"MAE={mae:.2f}%\nRMSE={rmse:.2f}%"
+    label = fr"MAE={mae:.2f}\%\nRMSE={rmse:.2f}\%"
     if np.isfinite(r2):
-        label += f"\nR²={r2:.3f}"
+        label += fr"\n$R^2$={r2:.3f}"
     plt.legend(title=label)
     _savefig(out_path)
 
@@ -490,7 +490,7 @@ def plot_model_fit_comparison(
     out_path=None,
     title="Model fit comparison",
 ):
-    plt.figure(figsize=(7, 4.5))
+    plt.figure(figsize=(6, 4))
 
     x = np.asarray(_tensor(vwc_true_pct).detach().cpu().numpy())
     y = np.asarray(_tensor(alpha_wet_obs).detach().cpu().numpy())
@@ -508,7 +508,7 @@ def plot_model_fit_comparison(
         svi_lo = np.quantile(svi, 0.05, axis=0)
         svi_hi = np.quantile(svi, 0.95, axis=0)
         plt.plot(x_sorted, svi_mean, linewidth=2, label="SVI mean")
-        plt.fill_between(x_sorted, svi_lo, svi_hi, alpha=0.20, label="SVI 90% CI")
+        plt.fill_between(x_sorted, svi_lo, svi_hi, alpha=0.20, label=r"SVI 90\% CI")
 
     if alpha_pred_mcmc_samples is not None:
         mcmc = _tensor(alpha_pred_mcmc_samples).detach().cpu().numpy()
@@ -517,10 +517,10 @@ def plot_model_fit_comparison(
         mcmc_lo = np.quantile(mcmc, 0.05, axis=0)
         mcmc_hi = np.quantile(mcmc, 0.95, axis=0)
         plt.plot(x_sorted, mcmc_mean, linewidth=2, linestyle="--", label="MCMC mean")
-        plt.fill_between(x_sorted, mcmc_lo, mcmc_hi, alpha=0.18, label="MCMC 90% CI")
+        plt.fill_between(x_sorted, mcmc_lo, mcmc_hi, alpha=0.18, label=r"MCMC 90\% CI")
 
-    plt.xlabel("VWC [%]")
-    plt.ylabel("α_wet [Np/m]")
+    plt.xlabel(r"VWC [\%]")
+    plt.ylabel(r"$\alpha_{wet}$ [Np/m]")
     plt.title(title)
     plt.grid(True, alpha=0.3)
     plt.legend()

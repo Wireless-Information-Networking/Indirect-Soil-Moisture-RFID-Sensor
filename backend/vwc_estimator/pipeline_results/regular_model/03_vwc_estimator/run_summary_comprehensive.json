@@ -1,6 +1,6 @@
 {
   "experiment": "vwc_attenuation_estimator_comparison",
-  "data_points": 5,
+  "data_points": 173,
   "porosity": 0.45,
   "models_trained": [
     "power"
@@ -9,16 +9,16 @@
   "results": {
     "power": {
       "svi": {
-        "final_loss": 22.526478618383408,
-        "vwc_mae": 5.095978260040283,
-        "vwc_rmse": 5.230170249938965,
-        "training_time": 7.390600919723511,
+        "final_loss": 215.71454247832298,
+        "vwc_mae": 2.292862892150879,
+        "vwc_rmse": 2.727461576461792,
+        "training_time": 7.398481369018555,
         "total_steps": 4000
       },
       "mcmc": {
-        "vwc_mae": 7.094717979431152,
-        "vwc_rmse": 8.375033378601074,
-        "sampling_time": 20.37765097618103
+        "vwc_mae": 8.316731452941895,
+        "vwc_rmse": 8.874544143676758,
+        "sampling_time": 33.289363384246826
       }
     }
   },

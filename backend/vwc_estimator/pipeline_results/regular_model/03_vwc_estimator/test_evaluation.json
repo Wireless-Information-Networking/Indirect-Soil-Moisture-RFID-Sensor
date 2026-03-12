@@ -8,16 +8,16 @@
     "full_regression": {
       "completed": true,
       "n_test_samples": 67,
-      "rmse": 1.4602153889473675,
-      "mae": 1.141570682150833,
-      "r2": 0.9563715434810783,
+      "rmse": 1.3397190167757114,
+      "mae": 1.0536192406374982,
+      "r2": 0.9632748607818127,
       "model_type": "full_regression"
     },
     "vwc_estimator": {
       "completed": true,
-      "n_test_samples": 5,
-      "vwc_rmse": 0.2801560159633556,
-      "vwc_mae": 0.24921600003782443,
+      "n_test_samples": 173,
+      "vwc_rmse": 0.2903022312738219,
+      "vwc_mae": 0.25559028848627313,
       "vwc_r2": 0.0,
       "model_parameters": {
         "k_mean": 0.12,
@@ -33,8 +33,8 @@
     "vwc_estimator"
   ],
   "vwc_performance": {
-    "rmse": 0.2801560159633556,
-    "mae": 0.24921600003782443,
+    "rmse": 0.2903022312738219,
+    "mae": 0.25559028848627313,
     "r2": 0.0
   }
 }

@@ -162,16 +162,17 @@ def model_vwc_attenuation_quadratic(vwc_obs, alpha_wet_obs, alpha_wet_std, *, po
     n = len(vwc_obs)
 
     # Empirical model; priors nudged toward hump-like solutions
-    a0 = pyro.sample("a0", dist.Normal(torch.tensor(-1.5), torch.tensor(1.5)))
-    a1 = pyro.sample("a1", dist.Normal(torch.tensor(8.0), torch.tensor(4.0)))
-    a2 = pyro.sample("a2", dist.Normal(torch.tensor(-2.5), torch.tensor(3.0)))
+    a0 = pyro.sample("a0", dist.Normal(torch.tensor(-1.5), torch.tensor(3.0)))
+    a1 = pyro.sample("a1", dist.Normal(torch.tensor(8.0), torch.tensor(6.0)))
+    a2 = pyro.sample("a2", dist.Normal(torch.tensor(-2.5), torch.tensor(5.0)))
 
-    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.25)))
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.5)))
 
     with pyro.plate("data", n):
         vwc_fraction = vwc_obs / 100.0 if float(vwc_obs.max()) > 1.0 else vwc_obs
         pred = delta_alpha_vwc_model_quadratic(vwc_fraction, a0, a1, a2, porosity)
-        total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2)
+        model_uncertainty = 0.1 * torch.abs(pred)  # 10% of prediction as additional uncertainty
+        total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2 + model_uncertainty**2)
         pyro.sample("alpha_wet", dist.Normal(pred, total_std), obs=alpha_wet_obs)
 
 
@@ -428,27 +429,19 @@ def plot_vwc_predictions_vs_observations(
     x = _tensor(vwc_true).detach().cpu().numpy()
     y = _tensor(vwc_pred).detach().cpu().numpy()
 
-    lower = None if vwc_lower is None else _tensor(vwc_lower).detach().cpu().numpy()
-    upper = None if vwc_upper is None else _tensor(vwc_upper).detach().cpu().numpy()
-
     plt.figure(figsize=(6, 6))
 
-    if lower is not None and upper is not None:
-        # Enforce monotone bounds around the mean so matplotlib does not crash
-        lo = np.minimum(lower, y)
-        hi = np.maximum(upper, y)
+    # Sort by x values to connect dots properly
+    sort_indices = np.argsort(x)
+    x_sorted = x[sort_indices]
+    y_sorted = y[sort_indices]
 
-        yerr_lower = np.maximum(y - lo, 0.0)
-        yerr_upper = np.maximum(hi - y, 0.0)
-        yerr = np.vstack([yerr_lower, yerr_upper])
-
-        plt.errorbar(x, y, yerr=yerr, fmt="o", capsize=3, alpha=0.8, linewidth=1.2)
-    else:
-        plt.scatter(x, y, s=60, alpha=0.8, edgecolors="black", linewidth=0.9)
+    # Plot predictions in red with line connecting dots
+    plt.plot(x_sorted, y_sorted, 'ro-', linewidth=3, markersize=6, alpha=0.8)
 
     lo = min(x.min(), y.min())
     hi = max(x.max(), y.max())
-    plt.plot([lo, hi], [lo, hi], "k--", linewidth=1.5, label="Perfect prediction")
+    plt.plot([lo, hi], [lo, hi], "k--", linewidth=3, label="1:1 Prediction")
 
     mae = np.mean(np.abs(y - x))
     rmse = np.sqrt(np.mean((y - x) ** 2))
@@ -459,10 +452,6 @@ def plot_vwc_predictions_vs_observations(
     plt.ylabel(r"Predicted VWC [\%]")
     plt.title(title)
     plt.grid(True, alpha=0.3)
-    label = fr"MAE={mae:.2f}\%\nRMSE={rmse:.2f}\%"
-    if np.isfinite(r2):
-        label += fr"\n$R^2$={r2:.3f}"
-    plt.legend(title=label)
     _savefig(out_path)
 
 
@@ -602,14 +591,394 @@ def make_quadratic_results_dict(
         "mcmc_metrics": metrics_mcmc,
     }
 
+def calculate_calibration_metrics(true_values, pred_samples, confidence_level=0.9):
+    """Calculate uncertainty calibration metrics"""
+    true_values = _tensor(true_values).detach().cpu().numpy()
+    pred_samples = _tensor(pred_samples).detach().cpu().numpy()
+    
+    # Calculate prediction intervals
+    alpha = 1 - confidence_level
+    lower_quantile = alpha / 2
+    upper_quantile = 1 - alpha / 2
+    
+    pred_lower = np.quantile(pred_samples, lower_quantile, axis=0)
+    pred_upper = np.quantile(pred_samples, upper_quantile, axis=0)
+    pred_mean = np.mean(pred_samples, axis=0)
+    pred_std = np.std(pred_samples, axis=0)
+    
+    # PICP - Prediction Interval Coverage Probability
+    coverage = np.mean((true_values >= pred_lower) & (true_values <= pred_upper))
+    picp = float(coverage)
+    
+    # MPIW - Mean Prediction Interval Width
+    mpiw = float(np.mean(pred_upper - pred_lower))
+    
+    # NLPD - Negative Log Predictive Density (assuming Gaussian)
+    # For each true value, calculate the log probability under the predictive distribution
+    nlpd_values = []
+    for i in range(len(true_values)):
+        if pred_std[i] > 1e-8:  # Avoid division by zero
+            log_prob = -0.5 * np.log(2 * np.pi * pred_std[i]**2) - 0.5 * ((true_values[i] - pred_mean[i]) / pred_std[i])**2
+            nlpd_values.append(-log_prob)  # Negative log probability
+        else:
+            nlpd_values.append(float('inf'))  # Perfect prediction, but numerical issues
+    
+    nlpd = float(np.mean(nlpd_values))
+    
+    # Calibration error - how far is PICP from expected coverage
+    calibration_error = abs(picp - confidence_level)
+    
+    return {
+        "picp": picp,
+        "expected_coverage": confidence_level,
+        "calibration_error": calibration_error,
+        "mpiw": mpiw,
+        "nlpd": nlpd,
+    }
 
+def evaluate_model_on_test_data(
+    model_name: str,
+    guide,
+    model_closure,
+    test_df: pd.DataFrame,
+    porosity: float,
+    prediction_samples: int,
+    mcmc_bundle=None,
+    verbose: bool = True,
+):
+    """Evaluate trained model on test dataset using both SVI and MCMC"""
+    if verbose:
+        print(f"\n[VALIDATION] Evaluating {model_name.upper()} model on test data...")
+    
+    # Prepare test tensors
+    test_tensors = prepare_vwc_tensors(test_df, porosity=porosity, verbose=False)
+    vwc_test_obs, alpha_wet_test_obs, _, _ = test_tensors
+    vwc_test_pct = vwc_test_obs
+    
+    # Initialize results dictionary
+    test_results = {
+        "vwc_true": vwc_test_pct,
+        "alpha_true": alpha_wet_test_obs,
+        "svi": None,
+        "mcmc": None,
+    }
+    
+    # === SVI VALIDATION ===
+    if verbose:
+        print(f"[VALIDATION] Running SVI validation...")
+    
+    if model_name == "power":
+        # Sample parameters from trained SVI model
+        test_draws = svi_parameter_samples(
+            guide,
+            model_closure,
+            num_samples=prediction_samples,
+            return_sites=["k", "p", "p_raw"],
+        )
+        k_samples_svi = test_draws["k"]
+        p_samples_svi = test_draws.get("p")
+        if p_samples_svi is None:
+            p_samples_svi = 1.0 + torch.nn.functional.softplus(test_draws["p_raw"])
+        
+        # Make SVI predictions on test data
+        vwc_pred_test_samples_svi = predict_vwc_from_alpha_power(
+            alpha_wet_test_obs, k_samples_svi, p_samples_svi, porosity
+        ) * 100.0
+        alpha_pred_test_samples_svi = predict_alpha_from_vwc_power(
+            vwc_test_pct, k_samples_svi, p_samples_svi, porosity
+        )
+        
+        svi_params = {
+            "k_mean": float(k_samples_svi.mean()),
+            "k_std": float(k_samples_svi.std()),
+            "p_mean": float(p_samples_svi.mean()),
+            "p_std": float(p_samples_svi.std()),
+        }
+        
+    elif model_name == "quadratic":
+        # Sample parameters from trained SVI model
+        test_draws = svi_parameter_samples(
+            guide,
+            model_closure,
+            num_samples=prediction_samples,
+            return_sites=["a0", "a1", "a2"],
+        )
+        a0_samples_svi = test_draws["a0"]
+        a1_samples_svi = test_draws["a1"]
+        a2_samples_svi = test_draws["a2"]
+        
+        # Make SVI predictions on test data
+        vwc_pred_test_samples_svi = predict_vwc_from_alpha_quadratic(
+            alpha_wet_test_obs, a0_samples_svi, a1_samples_svi, a2_samples_svi, porosity
+        ) * 100.0
+        alpha_pred_test_samples_svi = predict_alpha_from_vwc_quadratic(
+            vwc_test_pct, a0_samples_svi, a1_samples_svi, a2_samples_svi, porosity
+        )
+        
+        svi_params = {
+            "a0_mean": float(a0_samples_svi.mean()),
+            "a0_std": float(a0_samples_svi.std()),
+            "a1_mean": float(a1_samples_svi.mean()),
+            "a1_std": float(a1_samples_svi.std()),
+            "a2_mean": float(a2_samples_svi.mean()),
+            "a2_std": float(a2_samples_svi.std()),
+        }
+    
+    # Calculate SVI test metrics
+    vwc_pred_test_svi = vwc_pred_test_samples_svi.mean(dim=0)
+    vwc_pred_test_lower_svi = torch.quantile(vwc_pred_test_samples_svi, 0.05, dim=0)
+    vwc_pred_test_upper_svi = torch.quantile(vwc_pred_test_samples_svi, 0.95, dim=0)
+    alpha_pred_test_svi = alpha_pred_test_samples_svi.mean(dim=0)
+    
+    svi_metrics = {
+        "vwc_mae": float(torch.mean(torch.abs(vwc_pred_test_svi - vwc_test_pct))),
+        "vwc_rmse": float(torch.sqrt(torch.mean((vwc_pred_test_svi - vwc_test_pct) ** 2))),
+        "vwc_mean_ci90_width": float(torch.mean(vwc_pred_test_upper_svi - vwc_pred_test_lower_svi)),
+        "alpha_mae": float(torch.mean(torch.abs(alpha_pred_test_svi - alpha_wet_test_obs))),
+        "alpha_rmse": float(torch.sqrt(torch.mean((alpha_pred_test_svi - alpha_wet_test_obs) ** 2))),
+        "test_data_points": len(test_df),
+    }
+
+    # Add calibration metrics for SVI
+    svi_calibration = calculate_calibration_metrics(
+        vwc_test_pct, vwc_pred_test_samples_svi, confidence_level=0.9
+    )
+    svi_metrics.update({
+        f"picp_90": svi_calibration["picp"],
+        f"calibration_error_90": svi_calibration["calibration_error"],
+        f"mpiw_90": svi_calibration["mpiw"],
+        f"nlpd": svi_calibration["nlpd"],
+    })
+    
+    # Also add 95% CI metrics
+    svi_calibration_95 = calculate_calibration_metrics(
+        vwc_test_pct, vwc_pred_test_samples_svi, confidence_level=0.95
+    )
+    svi_metrics.update({
+        f"picp_95": svi_calibration_95["picp"],
+        f"calibration_error_95": svi_calibration_95["calibration_error"],
+        f"mpiw_95": svi_calibration_95["mpiw"],
+    })
+    
+    # Calculate R² for SVI predictions
+    vwc_test_np = vwc_test_pct.detach().cpu().numpy()
+    vwc_pred_test_svi_np = vwc_pred_test_svi.detach().cpu().numpy()
+    vwc_mean = np.mean(vwc_test_np)
+    ss_res = np.sum((vwc_test_np - vwc_pred_test_svi_np) ** 2)
+    ss_tot = np.sum((vwc_test_np - vwc_mean) ** 2)
+    svi_metrics["vwc_r2"] = float(1 - (ss_res / ss_tot)) if ss_tot > 0 else np.nan
+    
+    alpha_test_np = alpha_wet_test_obs.detach().cpu().numpy()
+    alpha_pred_test_svi_np = alpha_pred_test_svi.detach().cpu().numpy()
+    alpha_mean = np.mean(alpha_test_np)
+    ss_res_alpha = np.sum((alpha_test_np - alpha_pred_test_svi_np) ** 2)
+    ss_tot_alpha = np.sum((alpha_test_np - alpha_mean) ** 2)
+    svi_metrics["alpha_r2"] = float(1 - (ss_res_alpha / ss_tot_alpha)) if ss_tot_alpha > 0 else np.nan
+    
+    test_results["svi"] = {
+        "metrics": svi_metrics,
+        "parameters": svi_params,
+        "vwc_pred": vwc_pred_test_svi,
+        "vwc_pred_samples": vwc_pred_test_samples_svi,
+        "vwc_pred_lower": vwc_pred_test_lower_svi,
+        "vwc_pred_upper": vwc_pred_test_upper_svi,
+        "alpha_pred": alpha_pred_test_svi,
+        "alpha_pred_samples": alpha_pred_test_samples_svi,
+    }
+    
+    if verbose:
+        print(f"[VALIDATION] SVI Test VWC RMSE: {svi_metrics['vwc_rmse']:.3f}%")
+        print(f"[VALIDATION] SVI Test VWC R²: {svi_metrics['vwc_r2']:.3f}")
+        print(f"[VALIDATION] SVI Test Alpha RMSE: {svi_metrics['alpha_rmse']:.4f} Np/m")
+        print(f"[VALIDATION] SVI Test Alpha R²: {svi_metrics['alpha_r2']:.3f}")
+    
+    # === MCMC VALIDATION ===
+    if mcmc_bundle is not None:
+        if verbose:
+            print(f"[VALIDATION] Running MCMC validation...")
+        
+        if model_name == "power":
+            k_samples_mcmc = mcmc_bundle["k_samples"]
+            p_samples_mcmc = mcmc_bundle["p_samples"]
+            
+            # Make MCMC predictions on test data
+            vwc_pred_test_samples_mcmc = predict_vwc_from_alpha_power(
+                alpha_wet_test_obs, k_samples_mcmc, p_samples_mcmc, porosity
+            ) * 100.0
+            alpha_pred_test_samples_mcmc = predict_alpha_from_vwc_power(
+                vwc_test_pct, k_samples_mcmc, p_samples_mcmc, porosity
+            )
+            
+            mcmc_params = {
+                "k_mean": float(k_samples_mcmc.mean()),
+                "k_std": float(k_samples_mcmc.std()),
+                "p_mean": float(p_samples_mcmc.mean()),
+                "p_std": float(p_samples_mcmc.std()),
+            }
+            
+        elif model_name == "quadratic":
+            a0_samples_mcmc = mcmc_bundle["a0_samples"]
+            a1_samples_mcmc = mcmc_bundle["a1_samples"]
+            a2_samples_mcmc = mcmc_bundle["a2_samples"]
+            
+            # Make MCMC predictions on test data
+            vwc_pred_test_samples_mcmc = predict_vwc_from_alpha_quadratic(
+                alpha_wet_test_obs, a0_samples_mcmc, a1_samples_mcmc, a2_samples_mcmc, porosity
+            ) * 100.0
+            alpha_pred_test_samples_mcmc = predict_alpha_from_vwc_quadratic(
+                vwc_test_pct, a0_samples_mcmc, a1_samples_mcmc, a2_samples_mcmc, porosity
+            )
+            
+            mcmc_params = {
+                "a0_mean": float(a0_samples_mcmc.mean()),
+                "a0_std": float(a0_samples_mcmc.std()),
+                "a1_mean": float(a1_samples_mcmc.mean()),
+                "a1_std": float(a1_samples_mcmc.std()),
+                "a2_mean": float(a2_samples_mcmc.mean()),
+                "a2_std": float(a2_samples_mcmc.std()),
+            }
+        
+        # Calculate MCMC test metrics
+        vwc_pred_test_mcmc = vwc_pred_test_samples_mcmc.mean(dim=0)
+        vwc_pred_test_lower_mcmc = torch.quantile(vwc_pred_test_samples_mcmc, 0.05, dim=0)
+        vwc_pred_test_upper_mcmc = torch.quantile(vwc_pred_test_samples_mcmc, 0.95, dim=0)
+        alpha_pred_test_mcmc = alpha_pred_test_samples_mcmc.mean(dim=0)
+        
+        mcmc_metrics = {
+            "vwc_mae": float(torch.mean(torch.abs(vwc_pred_test_mcmc - vwc_test_pct))),
+            "vwc_rmse": float(torch.sqrt(torch.mean((vwc_pred_test_mcmc - vwc_test_pct) ** 2))),
+            "vwc_mean_ci90_width": float(torch.mean(vwc_pred_test_upper_mcmc - vwc_pred_test_lower_mcmc)),
+            "alpha_mae": float(torch.mean(torch.abs(alpha_pred_test_mcmc - alpha_wet_test_obs))),
+            "alpha_rmse": float(torch.sqrt(torch.mean((alpha_pred_test_mcmc - alpha_wet_test_obs) ** 2))),
+            "test_data_points": len(test_df),
+        }
+
+        mcmc_calibration = calculate_calibration_metrics(
+            vwc_test_pct, vwc_pred_test_samples_mcmc, confidence_level=0.9
+        )
+        mcmc_metrics.update({
+            f"picp_90": mcmc_calibration["picp"],
+            f"calibration_error_90": mcmc_calibration["calibration_error"],
+            f"mpiw_90": mcmc_calibration["mpiw"],
+            f"nlpd": mcmc_calibration["nlpd"],
+        })
+        
+        # Also add 95% CI metrics
+        mcmc_calibration_95 = calculate_calibration_metrics(
+            vwc_test_pct, vwc_pred_test_samples_mcmc, confidence_level=0.95
+        )
+        mcmc_metrics.update({
+            f"picp_95": mcmc_calibration_95["picp"],
+            f"calibration_error_95": mcmc_calibration_95["calibration_error"],
+            f"mpiw_95": mcmc_calibration_95["mpiw"],
+        })
+        
+        # Calculate R² for MCMC predictions
+        vwc_pred_test_mcmc_np = vwc_pred_test_mcmc.detach().cpu().numpy()
+        ss_res_mcmc = np.sum((vwc_test_np - vwc_pred_test_mcmc_np) ** 2)
+        mcmc_metrics["vwc_r2"] = float(1 - (ss_res_mcmc / ss_tot)) if ss_tot > 0 else np.nan
+        
+        alpha_pred_test_mcmc_np = alpha_pred_test_mcmc.detach().cpu().numpy()
+        ss_res_alpha_mcmc = np.sum((alpha_test_np - alpha_pred_test_mcmc_np) ** 2)
+        mcmc_metrics["alpha_r2"] = float(1 - (ss_res_alpha_mcmc / ss_tot_alpha)) if ss_tot_alpha > 0 else np.nan
+        
+        test_results["mcmc"] = {
+            "metrics": mcmc_metrics,
+            "parameters": mcmc_params,
+            "vwc_pred": vwc_pred_test_mcmc,
+            "vwc_pred_samples": vwc_pred_test_samples_mcmc,
+            "vwc_pred_lower": vwc_pred_test_lower_mcmc,
+            "vwc_pred_upper": vwc_pred_test_upper_mcmc,
+            "alpha_pred": alpha_pred_test_mcmc,
+            "alpha_pred_samples": alpha_pred_test_samples_mcmc,
+        }
+        
+        if verbose:
+            print(f"[VALIDATION] MCMC Test VWC RMSE: {mcmc_metrics['vwc_rmse']:.3f}%")
+            print(f"[VALIDATION] MCMC Test VWC R²: {mcmc_metrics['vwc_r2']:.3f}")
+            print(f"[VALIDATION] MCMC Test PICP (90%): {mcmc_metrics['picp_90']:.3f}")
+            print(f"[VALIDATION] MCMC Test NLPD: {mcmc_metrics['nlpd']:.3f}")
+            if "alpha_rmse" in mcmc_metrics:
+                print(f"[VALIDATION] MCMC Test Alpha RMSE: {mcmc_metrics['alpha_rmse']:.4f} Np/m")
+                print(f"[VALIDATION] MCMC Test Alpha R²: {mcmc_metrics['alpha_r2']:.3f}")
+    
+    return test_results
+
+def plot_validation_results(
+    model_name: str,
+    test_results: Dict,
+    out_dir: Path,
+    verbose: bool = True,
+):
+    """Generate validation plots for both SVI and MCMC"""
+    if verbose:
+        print(f"[VALIDATION] Generating validation plots for {model_name}...")
+    
+    val_dir = out_dir / "validation"
+    val_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Plot SVI validation results
+    if test_results["svi"] is not None:
+        # VWC predictions vs observations for SVI
+        plot_vwc_predictions_vs_observations(
+            test_results["vwc_true"],
+            test_results["svi"]["vwc_pred"],
+            val_dir / f"test_vwc_predictions_vs_observations_{model_name}_svi.pdf",
+            test_results["svi"].get("vwc_pred_lower"),
+            test_results["svi"].get("vwc_pred_upper"),
+            title=f"{model_name.title()} SVI Test VWC Predictions",
+        )
+        
+        # Alpha model fit for SVI
+        plot_model_fit_comparison(
+            test_results["vwc_true"],
+            test_results["alpha_true"],
+            alpha_pred_svi_samples=test_results["svi"]["alpha_pred_samples"],
+            alpha_pred_mcmc_samples=None,
+            out_path=val_dir / f"test_alpha_fit_{model_name}_svi.pdf",
+            title=f"{model_name.title()} SVI Test Alpha Predictions",
+        )
+    
+    # Plot MCMC validation results
+    if test_results["mcmc"] is not None:
+        # VWC predictions vs observations for MCMC
+        plot_vwc_predictions_vs_observations(
+            test_results["vwc_true"],
+            test_results["mcmc"]["vwc_pred"],
+            val_dir / f"test_vwc_predictions_vs_observations_{model_name}_mcmc.pdf",
+            test_results["mcmc"].get("vwc_pred_lower"),
+            test_results["mcmc"].get("vwc_pred_upper"),
+            title=f"{model_name.title()} MCMC Test VWC Predictions",
+        )
+        
+        # Alpha model fit for MCMC
+        plot_model_fit_comparison(
+            test_results["vwc_true"],
+            test_results["alpha_true"],
+            alpha_pred_svi_samples=None,
+            alpha_pred_mcmc_samples=test_results["mcmc"]["alpha_pred_samples"],
+            out_path=val_dir / f"test_alpha_fit_{model_name}_mcmc.pdf",
+            title=f"{model_name.title()} MCMC Test Alpha Predictions",
+        )
+    
+    # Plot comparison of SVI vs MCMC on test data
+    if test_results["svi"] is not None and test_results["mcmc"] is not None:
+        plot_model_fit_comparison(
+            test_results["vwc_true"],
+            test_results["alpha_true"],
+            alpha_pred_svi_samples=test_results["svi"]["alpha_pred_samples"],
+            alpha_pred_mcmc_samples=test_results["mcmc"]["alpha_pred_samples"],
+            out_path=val_dir / f"test_alpha_fit_{model_name}_svi_vs_mcmc.pdf",
+            title=f"{model_name.title()} Test: SVI vs MCMC Comparison",
+        )
 # =============================================================================
 # Main
 # =============================================================================
 
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument("--csv", required=True)
+    p.add_argument("--csv", required=True, help="Training dataset CSV path")
+    p.add_argument("--test_csv", help="Test dataset CSV path for validation")
     p.add_argument("--out_dir", required=True)
     p.add_argument("--model", choices=["power", "quadratic", "both"], default="power")
     p.add_argument("--steps", type=int, default=4000)
@@ -641,6 +1010,16 @@ def main():
 
     df = load_alpha_wet_data(csv_path, verbose=verbose)
     vwc_true_pct = _tensor(df["vwc"].to_numpy(dtype=float))
+
+    # Load test data if provided
+    test_df = None
+    if args.test_csv:
+        test_csv_path = Path(args.test_csv)
+        if verbose:
+            print(f"\n[VALIDATION] Loading test dataset from {test_csv_path}")
+        test_df = load_alpha_wet_data(test_csv_path, verbose=False)
+        if verbose:
+            print(f"[VALIDATION] Loaded {len(test_df)} test samples")
 
     model_names = ["power", "quadratic"] if args.model == "both" else [args.model]
     results: Dict[str, Dict] = {}
@@ -742,6 +1121,16 @@ def main():
                 "final_loss": train_info["final_loss"],
             }
 
+            # Validation on test data
+            test_results = None
+            if test_df is not None:
+                test_results = evaluate_model_on_test_data(
+                    model_name, guide, model_closure, test_df, 
+                    args.porosity, args.prediction_samples, 
+                    mcmc_bundle=mcmc_bundle,  # Pass MCMC results
+                    verbose=verbose
+                )
+
             results[model_name] = make_power_results_dict(
                 guide,
                 train_info,
@@ -757,6 +1146,9 @@ def main():
                 mcmc_bundle=mcmc_bundle,
                 metrics_mcmc=metrics_mcmc,
             )
+
+            # Update the results dictionary to store test results properly
+            results[model_name]["test"] = test_results
 
             if verbose:
                 print(f"[POWER] SVI VWC RMSE: {metrics_svi['rmse']:.3f}%")
@@ -848,6 +1240,16 @@ def main():
                 "final_loss": train_info["final_loss"],
             }
 
+            # Validation on test data
+            test_results = None
+            if test_df is not None:
+                test_results = evaluate_model_on_test_data(
+                    model_name, guide, model_closure, test_df, 
+                    args.porosity, args.prediction_samples, 
+                    mcmc_bundle=mcmc_bundle,  # Pass MCMC results
+                    verbose=verbose
+                )
+
             results[model_name] = make_quadratic_results_dict(
                 guide,
                 train_info,
@@ -865,6 +1267,9 @@ def main():
                 metrics_mcmc=metrics_mcmc,
             )
 
+            # Update the results dictionary to store test results properly
+            results[model_name]["test"] = test_results
+
             if verbose:
                 print(f"[QUADRATIC] SVI Alpha RMSE: {metrics_svi['rmse_alpha']:.4f} Np/m")
                 print(f"[QUADRATIC] SVI VWC RMSE: {metrics_svi['rmse']:.3f}%")
@@ -877,6 +1282,22 @@ def main():
         best_model = min(results.keys(), key=lambda m: results[m]["svi"]["metrics"]["rmse"])
     else:
         best_model = model_names[0]
+
+    # Generate validation plots if test data provided
+    if test_df is not None and not args.skip_plots:
+        if verbose:
+            print("\n[VALIDATION] Generating validation plots...")
+        for model_name, model_results in results.items():
+            test_data = model_results.get("test")
+            if verbose:
+                print(f"[VALIDATION] Checking {model_name}: test_data={'present' if test_data is not None else 'missing'}")
+            if test_data is not None:
+                if verbose:
+                    print(f"[VALIDATION] Generating plots for {model_name}...")
+                plot_validation_results(model_name, test_data, out_dir, verbose)
+            else:
+                if verbose:
+                    print(f"[VALIDATION] No test data found for {model_name}")
 
     # plots
     if not args.skip_plots:
@@ -919,7 +1340,16 @@ def main():
                 alpha_pred_svi_samples=model_results["svi"]["alpha_pred_samples"],
                 alpha_pred_mcmc_samples=None if model_results["mcmc"] is None else model_results["mcmc"]["alpha_pred_samples"],
                 out_path=model_dir / "alpha_fit_svi_mcmc.pdf",
-                title=f"{model_name.title()} α_wet fit",
+                title=fr"{model_name.title()} alpha_wet fit",
+            )
+
+            plot_model_fit_comparison(
+                vwc_true_pct,
+                alpha_wet_obs,
+                alpha_pred_svi_samples=None,
+                alpha_pred_mcmc_samples=None if model_results["mcmc"] is None else model_results["mcmc"]["alpha_pred_samples"],
+                out_path=model_dir / "alpha_fit_mcmc.pdf",
+                title=fr"{model_name.title()} alpha_wet MCMC fit",
             )
 
             if model_name == "power":
@@ -1069,6 +1499,7 @@ def main():
     summary = {
         "experiment": "vwc_attenuation_estimator",
         "data_points": len(df),
+        "test_data_points": len(test_df) if test_df is not None else 0,
         "porosity": args.porosity,
         "models_trained": list(results.keys()),
         "best_model": best_model,
@@ -1085,8 +1516,42 @@ def main():
         summary["results"][model_name] = {"svi": model_results["svi"]["metrics"]}
         if model_results["mcmc_metrics"] is not None:
             summary["results"][model_name]["mcmc"] = model_results["mcmc_metrics"]
+        if model_results.get("test") is not None:
+            summary["results"][model_name]["test"] = {}
+            if model_results["test"]["svi"] is not None:
+                summary["results"][model_name]["test"]["svi"] = model_results["test"]["svi"]["metrics"]
+            if model_results["test"]["mcmc"] is not None:
+                summary["results"][model_name]["test"]["mcmc"] = model_results["test"]["mcmc"]["metrics"]
 
     save_json(out_dir / "run_summary_comprehensive.json", summary)
+
+    # Update the verbose output section:
+
+    if verbose and test_df is not None:
+        print("\n" + "=" * 60)
+        print("VALIDATION RESULTS")
+        print("=" * 60)
+        for model_name, model_results in results.items():
+            if model_results.get("test") is not None:
+                print(f"\n{model_name.upper()} TEST RESULTS:")
+                
+                # SVI results
+                if model_results["test"]["svi"] is not None:
+                    svi_m = model_results["test"]["svi"]["metrics"]
+                    print(f"  SVI Test VWC RMSE: {svi_m['vwc_rmse']:.3f}%")
+                    print(f"  SVI Test VWC R²: {svi_m['vwc_r2']:.3f}")
+                    if "alpha_rmse" in svi_m:
+                        print(f"  SVI Test Alpha RMSE: {svi_m['alpha_rmse']:.4f} Np/m")
+                        print(f"  SVI Test Alpha R²: {svi_m['alpha_r2']:.3f}")
+                
+                # MCMC results
+                if model_results["test"]["mcmc"] is not None:
+                    mcmc_m = model_results["test"]["mcmc"]["metrics"]
+                    print(f"  MCMC Test VWC RMSE: {mcmc_m['vwc_rmse']:.3f}%")
+                    print(f"  MCMC Test VWC R²: {mcmc_m['vwc_r2']:.3f}")
+                    if "alpha_rmse" in mcmc_m:
+                        print(f"  MCMC Test Alpha RMSE: {mcmc_m['alpha_rmse']:.4f} Np/m")
+                        print(f"  MCMC Test Alpha R²: {mcmc_m['alpha_r2']:.3f}")
 
     if verbose:
         print("\n" + "=" * 60)

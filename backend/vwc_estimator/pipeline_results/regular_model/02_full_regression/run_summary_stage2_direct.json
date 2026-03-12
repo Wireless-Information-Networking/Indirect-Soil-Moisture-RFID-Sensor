@@ -10101,10 +10101,10 @@
     "total_steps": 10000,
     "final_loss": 3600.8280360400677,
     "timing": {
-      "total_time": 64.05695033073425,
-      "training_time": 64.05574369430542,
-      "setup_time": 0.0012066364288330078,
-      "samples_per_second": 156.11402542952607
+      "total_time": 64.16584157943726,
+      "training_time": 64.16466188430786,
+      "setup_time": 0.0011796951293945312,
+      "samples_per_second": 155.8490250915762
     }
   },
   "svi_metrics": {
@@ -10669,11 +10669,11 @@
       }
     },
     "timing_comparison": {
-      "SVI_total_time_sec": 64.05695033073425,
-      "MCMC_total_time_sec": 399.2979311943054,
-      "MCMC_vs_SVI_time_ratio": 6.233483316528167,
-      "SVI_samples_per_sec": 156.11402542952607,
-      "MCMC_samples_per_sec": 10.017585421781982
+      "SVI_total_time_sec": 64.16584157943726,
+      "MCMC_total_time_sec": 401.24340748786926,
+      "MCMC_vs_SVI_time_ratio": 6.253224419898402,
+      "SVI_samples_per_sec": 155.8490250915762,
+      "MCMC_samples_per_sec": 9.969012113714927
     },
     "uncertainty_comparison": {
       "PICP_50": {
@@ -10707,10 +10707,10 @@
     }
   },
   "mcmc_timing": {
-    "total_time": 399.2979311943054,
-    "setup_time": 0.00011324882507324219,
-    "sampling_time": 399.29781794548035,
-    "samples_per_second": 10.017585421781982,
+    "total_time": 401.24340748786926,
+    "setup_time": 3.910064697265625e-05,
+    "sampling_time": 401.2433683872223,
+    "samples_per_second": 9.969012113714927,
     "num_samples": 2000,
     "num_chains": 2,
     "effective_chains": 1,

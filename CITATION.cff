@@ -10,7 +10,7 @@ authors:
 repository-code: "https://github.com/Wireless-Information-Networking/Indirect-Soil-Moisture-RFID-Sensor"
 url: "https://github.com/Wireless-Information-Networking/Indirect-Soil-Moisture-RFID-Sensor"
 abstract: >-
-Propagation-based (physics-informed) Bayesian modeling for low-cost RFID indirect soil moisture sensing within an edge-oriented ecosystem.
+  Propagation-based (physics-informed) Bayesian modeling for low-cost RFID indirect soil moisture sensing within an edge-oriented ecosystem.
 keywords:
   - RFID
   - Zebra FX7500
@@ -22,7 +22,7 @@ keywords:
   - Radio Frequency
 license: MIT
 version: 4.0.0
-date-released: 2025-06-04
+date-released: 2026-03-20
 preferred-citation:
   type: software
   authors:
@@ -32,10 +32,10 @@ preferred-citation:
       affiliation: "Wireless Information Networking Group, Department of Telecommunications and Systems Engineering, UAB"
   title: "Indirect Soil Moisture RFID Sensor"
   year: 2025
-repository-code: "https://github.com/Wireless-Information-Networking/Indirect-Soil-Moisture-RFID-Sensor"
-url: "https://github.com/Wireless-Information-Networking/Indirect-Soil-Moisture-RFID-Sensor"
-abstract: >-
-Propagation-based (physics-informed) Bayesian modeling for low-cost RFID indirect soil moisture sensing within an edge-oriented ecosystem.
+  repository-code: "https://github.com/Wireless-Information-Networking/Indirect-Soil-Moisture-RFID-Sensor"
+  url: "https://github.com/Wireless-Information-Networking/Indirect-Soil-Moisture-RFID-Sensor"
+  abstract: >-
+    Propagation-based (physics-informed) Bayesian modeling for low-cost RFID indirect soil moisture sensing within an edge-oriented ecosystem.
   keywords:
     - RFID
     - Zebra FX7500

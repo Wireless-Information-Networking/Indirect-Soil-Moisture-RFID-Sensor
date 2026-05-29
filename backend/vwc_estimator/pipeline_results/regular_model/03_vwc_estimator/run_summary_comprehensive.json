@@ -1,0 +1,36 @@
+{
+  "experiment": "vwc_attenuation_estimator_comparison",
+  "data_points": 173,
+  "porosity": 0.45,
+  "models_trained": [
+    "power"
+  ],
+  "best_model": "single_model",
+  "results": {
+    "power": {
+      "svi": {
+        "final_loss": 215.71454247832298,
+        "vwc_mae": 2.292862892150879,
+        "vwc_rmse": 2.727461576461792,
+        "training_time": 7.398481369018555,
+        "total_steps": 4000
+      },
+      "mcmc": {
+        "vwc_mae": 8.316731452941895,
+        "vwc_rmse": 8.874544143676758,
+        "sampling_time": 33.289363384246826
+      }
+    }
+  },
+  "files_generated": {
+    "best_model": "posterior_vwc_model_best.pt",
+    "individual_models": [
+      "posterior_vwc_model_power.pt"
+    ],
+    "mcmc_results": [
+      "mcmc_posterior_vwc_power.pt"
+    ],
+    "summary": "run_summary_comprehensive.json",
+    "figures": "figures"
+  }
+}

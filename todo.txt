@@ -1,0 +1,5 @@
+3. Comment and format code correctly
+
+7. Full pipeline with train/test split
+
+8. Improve plotting aesthetics

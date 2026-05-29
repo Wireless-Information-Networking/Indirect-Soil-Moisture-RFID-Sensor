@@ -1,0 +1,36 @@
+{
+  "pipeline": "differential_model",
+  "evaluation_timestamp": "2026-03-11T16:49:48.499730",
+  "differential_dry_metrics": {
+    "completed": false,
+    "error": "Unknown model type: differential",
+    "model_type": "differential"
+  },
+  "differential_wet_metrics": {
+    "completed": false,
+    "error": "Unknown model type: differential",
+    "model_type": "differential"
+  },
+  "vwc_estimator_metrics": {
+    "completed": true,
+    "n_test_samples": 542,
+    "vwc_rmse": 0.09943279779419259,
+    "vwc_mae": 0.08673544808525584,
+    "vwc_r2": 0.0,
+    "model_parameters": {
+      "k_mean": 0.12,
+      "p_mean": 1.8,
+      "porosity": 0.45
+    },
+    "model_type": "vwc_estimator_fallback",
+    "note": "Fallback evaluation using literature estimates"
+  },
+  "summary": {
+    "total_test_samples": 127,
+    "diff_dry_rmse": 0.0,
+    "diff_wet_rmse": 0.0,
+    "vwc_test_rmse": 0.09943279779419259,
+    "vwc_test_mae": 0.08673544808525584,
+    "vwc_test_r2": 0.0
+  }
+}

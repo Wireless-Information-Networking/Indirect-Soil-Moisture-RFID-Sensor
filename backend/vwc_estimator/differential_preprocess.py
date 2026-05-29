@@ -9,6 +9,8 @@ project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 from backend.feature_engineering import data_manager as dm
 
+from style import style
+
 # Add this function to both full_preprocess.py and differential_preprocess.py
 def map_vwc_to_experimental_levels(vwc_values, experimental_levels=[4, 8, 12, 16, 20]):
     """
@@ -51,76 +53,179 @@ def validate_vwc_levels(df, expected_levels=[4, 8, 12, 16, 20]):
     
     return df
 
-
+def get_ieee_colors_and_markers():
+    """IEEE-style color palette with distinct markers for accessibility"""
+    # Professional IEEE color palette (colorblind-friendly)
+    colors = [
+        '#1f77b4',  # Blue
+        '#ff7f0e',  # Orange  
+        '#2ca02c',  # Green
+        '#d62728',  # Red
+        '#9467bd',  # Purple
+        '#8c564b',  # Brown
+        '#e377c2',  # Pink
+        '#7f7f7f',  # Gray
+        '#bcbd22',  # Olive
+        '#17becf'   # Cyan
+    ]
+    
+    # Distinct markers for each series
+    markers = ['o', 's', '^', 'D', 'v', '<', '>', 'p', '*', 'h']
+    
+    return colors, markers
 
 def _savefig(path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     plt.tight_layout()
-    plt.savefig(path, dpi=200, bbox_inches="tight")
+    plt.savefig(path, dpi=600, bbox_inches="tight")
     plt.close()
 
 
+import matplotlib.pyplot as plt
+from pathlib import Path
+
 def plot_differential_diagnostics(df, out_dir, prefix):
-    """Save simple diagnostics to inspect differential-sign behavior."""
+    """
+    Save differential diagnostics with consistent layout for paper figures.
+    """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if df.empty or 'distance' not in df.columns or 'delta_rssi_signed' not in df.columns:
         return
 
+    colors, markers = get_ieee_colors_and_markers()
+
+    def save_current_figure(path):
+        plt.savefig(path, dpi=600, bbox_inches='tight', pad_inches=0.02)
+        plt.close()
+
+    def style_axes(ax, xlabel, ylabel, add_legend=False, legend_ncol=1):
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(ylabel)
+        ax.grid(True, alpha=0.3, linestyle=':')
+        ax.set_aspect('auto')
+        if add_legend:
+            ax.legend(
+                ncol=legend_ncol,
+                frameon=True,
+                fancybox=True,
+                shadow=False,
+                loc='best',
+                fontsize=8
+            )
+
+    # ---------------------------------------------------------
     # Signed differential RSSI vs distance
-    plt.figure(figsize=(8, 5))
-    if 'vwc' in df.columns:
-        for vwc, g in sorted(df.groupby('vwc'), key=lambda x: x[0]):
-            plt.scatter(g['distance'], g['delta_rssi_signed'], s=14, alpha=0.65, label=f'VWC {vwc}%')
-        plt.legend(ncol=2, fontsize=8)
-    else:
-        plt.scatter(df['distance'], df['delta_rssi_signed'], s=14, alpha=0.65)
-    plt.axhline(0.0, linestyle='--', linewidth=1.0)
-    plt.xlabel('Distance [m]')
-    plt.ylabel('Signed differential RSSI [dB]')
-    plt.title(f'{prefix}: signed differential RSSI vs distance')
-    plt.grid(True, alpha=0.25)
-    _savefig(out_dir / f'{prefix}_signed_delta_vs_distance.png')
+    # ---------------------------------------------------------
+    fig, ax = plt.subplots(figsize=(6, 4))
 
+    if 'vwc' in df.columns:
+        for i, (vwc, g) in enumerate(sorted(df.groupby('vwc'), key=lambda x: x[0])):
+            color = colors[i % len(colors)]
+            marker = markers[i % len(markers)]
+            ax.scatter(
+                g['distance'], g['delta_rssi_signed'],
+                s=36, alpha=0.75, color=color, marker=marker,
+                edgecolors='white', linewidth=0.4,
+                label=fr'VWC {vwc}\%'
+            )
+        add_legend = True
+    else:
+        ax.scatter(
+            df['distance'], df['delta_rssi_signed'],
+            s=36, alpha=0.75, color=colors[0], marker=markers[0],
+            edgecolors='white', linewidth=0.4
+        )
+        add_legend = False
+
+    ax.axhline(0.0, linestyle='--', linewidth=1.2, color='k', alpha=0.7)
+    style_axes(ax, 'Distance [m]', 'Signed differential RSSI [dB]',
+               add_legend=add_legend, legend_ncol=3)
+    save_current_figure(out_dir / f'{prefix}_signed_delta_vs_distance.pdf')
+
+    # ---------------------------------------------------------
     # Absolute differential RSSI vs distance
-    plt.figure(figsize=(8, 5))
+    # ---------------------------------------------------------
+    fig, ax = plt.subplots(figsize=(6, 4))
+
     if 'vwc' in df.columns:
-        for vwc, g in sorted(df.groupby('vwc'), key=lambda x: x[0]):
-            plt.scatter(g['distance'], g['delta_rssi'], s=14, alpha=0.65, label=f'VWC {vwc}%')
-        plt.legend(ncol=2, fontsize=8)
+        for i, (vwc, g) in enumerate(sorted(df.groupby('vwc'), key=lambda x: x[0])):
+            color = colors[i % len(colors)]
+            marker = markers[i % len(markers)]
+            ax.scatter(
+                g['distance'], g['delta_rssi'],
+                s=36, alpha=0.75, color=color, marker=marker,
+                edgecolors='white', linewidth=0.4,
+                label=fr'VWC {vwc}\%'
+            )
+        add_legend = True
     else:
-        plt.scatter(df['distance'], df['delta_rssi'], s=14, alpha=0.65)
-    plt.xlabel('Distance [m]')
-    plt.ylabel('Absolute differential RSSI [dB]')
-    plt.title(f'{prefix}: absolute differential RSSI vs distance')
-    plt.grid(True, alpha=0.25)
-    _savefig(out_dir / f'{prefix}_abs_delta_vs_distance.png')
+        ax.scatter(
+            df['distance'], df['delta_rssi'],
+            s=36, alpha=0.75, color=colors[0], marker=markers[0],
+            edgecolors='white', linewidth=0.4
+        )
+        add_legend = False
 
+    style_axes(ax, 'Distance [m]', r'$|\Delta \mathrm{RSSI}|$ [dB]',
+               add_legend=add_legend, legend_ncol=3)
+    save_current_figure(out_dir / f'{prefix}_abs_delta_vs_distance.pdf')
+
+    # ---------------------------------------------------------
     # Histogram of signed differential values
-    plt.figure(figsize=(7, 4.5))
-    plt.hist(df['delta_rssi_signed'].to_numpy(), bins=40, alpha=0.8)
-    plt.axvline(0.0, linestyle='--', linewidth=1.0)
-    plt.xlabel('Signed differential RSSI [dB]')
-    plt.ylabel('Count')
-    plt.title(f'{prefix}: signed differential RSSI distribution')
-    plt.grid(True, alpha=0.25)
-    _savefig(out_dir / f'{prefix}_signed_delta_hist.png')
+    # ---------------------------------------------------------
+    fig, ax = plt.subplots(figsize=(6, 4))
+    ax.hist(df['delta_rssi_signed'].to_numpy(), bins=40, alpha=0.8)
+    ax.axvline(0.0, linestyle='--', linewidth=1.0, color='k')
+    style_axes(ax, 'Signed differential RSSI [dB]', 'Count', add_legend=False)
+    save_current_figure(out_dir / f'{prefix}_signed_delta_hist.pdf')
 
-    # Median trend by distance and VWC when available
+    # ---------------------------------------------------------
+    # Median trend by distance and VWC
+    # ---------------------------------------------------------
     if 'vwc' in df.columns:
-        plt.figure(figsize=(8, 5))
+        fig, ax = plt.subplots(figsize=(6, 4))
         med = df.groupby(['vwc', 'distance'], as_index=False)['delta_rssi'].median()
-        for vwc, g in sorted(med.groupby('vwc'), key=lambda x: x[0]):
+
+        for i, (vwc, g) in enumerate(sorted(med.groupby('vwc'), key=lambda x: x[0])):
             g = g.sort_values('distance')
-            plt.plot(g['distance'], g['delta_rssi'], marker='o', linewidth=1.2, markersize=3, label=f'VWC {vwc}%')
-        plt.xlabel('Distance [m]')
-        plt.ylabel('Median absolute differential RSSI [dB]')
-        plt.title(f'{prefix}: median |ΔRSSI| by distance and VWC')
-        plt.grid(True, alpha=0.25)
-        plt.legend(ncol=2, fontsize=8)
-        _savefig(out_dir / f'{prefix}_median_abs_delta_by_vwc.png')
+            color = colors[i % len(colors)]
+            marker = markers[i % len(markers)]
+            ax.plot(
+                g['distance'], g['delta_rssi'],
+                marker=marker, linewidth=2.0, markersize=6,
+                color=color, markerfacecolor=color,
+                markeredgecolor='white', markeredgewidth=0.8,
+                label=fr'VWC {vwc}\%', alpha=0.9
+            )
+
+        style_axes(ax, 'Distance [m]', r'Median $|\Delta \mathrm{RSSI}|$ [dB]',
+                   add_legend=True, legend_ncol=1)
+        save_current_figure(out_dir / f'{prefix}_median_abs_delta_by_vwc.pdf')
+
+    if 'vwc' in df.columns:
+        fig, ax = plt.subplots(figsize=(6, 4))
+
+        med_dry = df.groupby('distance', as_index=False)['delta_rssi'].median()
+        med_dry = med_dry.sort_values('distance')
+
+        ax.plot(
+            med_dry['distance'],
+            med_dry['delta_rssi'],
+            marker='o',
+            linewidth=2.0,
+            markersize=6,
+            color=colors[0],
+            markerfacecolor=colors[0],
+            markeredgecolor='white',
+            markeredgewidth=0.8,
+            alpha=0.9
+        )
+
+        style_axes(ax, 'Distance [m]', r'Median $|\Delta \mathrm{RSSI}|$ [dB]', add_legend=False)
+        save_current_figure(out_dir / f'{prefix}_median_dry_abs_delta_by_distance.pdf')
 
 def process_tag_data(raw_df, tag_id, depth_cm, bin_d=0.001):
     """Process data for a single tag at a specific depth."""

@@ -433,7 +433,7 @@ def mu_dry_predictor(ptx_dbm: torch.Tensor, gtx_db: torch.Tensor, cl_db:  torch.
         mu_dry = P_TX + 2G_TX - 2CL + RCS_tag - 40beta log10(4piD/lambda) - L_pol - 17.372 alpha_dry d
     """
     loss_dist = 40.0 * beta * torch.log10(D.clamp_min(EPS))
-    loss_freq = 40.0 * beta * torch.log10((4.0 * torch.pi) / lam.clamp_min(EPS))
+    loss_freq = 40.0 * torch.log10((4.0 * torch.pi) / lam.clamp_min(EPS))
     loss_soil = 17.372 * alpha_dry * depth
     mu        = ptx_dbm + 2.0 * gtx_db - 2.0 * cl_db + rcs_db - (loss_dist + loss_freq) - lpol - loss_soil
     return mu

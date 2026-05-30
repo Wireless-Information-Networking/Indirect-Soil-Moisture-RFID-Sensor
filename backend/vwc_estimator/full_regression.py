@@ -153,7 +153,7 @@ def delta_alpha_from_vwc(vwc, k, p, phi=DEFAULT_PHI):
 
 def mu_wet_predictor(ptx_dbm, gtx_db, cl_db, rcs_db, D, lam, beta, lpol, alpha_dry, delta_alpha, depth):
     loss_dist = 40.0 * beta * torch.log10(D.clamp_min(EPS))
-    loss_freq = 40.0 * beta * torch.log10((4.0 * torch.pi) / lam.clamp_min(EPS))
+    loss_freq = 40.0 * torch.log10((4.0 * torch.pi) / lam.clamp_min(EPS))
     loss_soil = 17.372 * (alpha_dry + delta_alpha) * depth
     return ptx_dbm + 2.0*gtx_db - 2.0*cl_db + rcs_db - (loss_dist + loss_freq) - lpol - loss_soil
 
@@ -591,7 +591,7 @@ def mu_wet_predictor_direct(ptx_dbm, gtx_db, cl_db, rcs_db, D, lam, beta, lpol, 
     Predict RSSI using total attenuation (alpha_dry + delta_alpha).
     """
     loss_dist = 40.0 * beta * torch.log10(D.clamp_min(EPS))
-    loss_freq = 40.0 * beta * torch.log10((4.0 * torch.pi) / lam.clamp_min(EPS))
+    loss_freq = 40.0 * torch.log10((4.0 * torch.pi) / lam.clamp_min(EPS))
     loss_soil = 17.372 * total_alpha * depth
     return ptx_dbm + 2.0*gtx_db - 2.0*cl_db + rcs_db - (loss_dist + loss_freq) - lpol - loss_soil
 

@@ -9,8 +9,9 @@ sys.path.insert(0, str(project_root))
 from backend.feature_engineering import data_manager as dm
 
 def prepare_baseline_data():
+    _data_root = Path(__file__).parent.parent.parent / "data"
     raw_df = dm.load_measurements(
-        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/02-Distance-Soil", 
+        str(_data_root / "02-Distance-Soil"),
         False
     )
     raw_df = pd.concat([raw_df], ignore_index=True)

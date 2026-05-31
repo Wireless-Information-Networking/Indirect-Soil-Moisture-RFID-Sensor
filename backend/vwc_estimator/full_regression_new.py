@@ -323,6 +323,120 @@ def _build_stage2_model_closure_unconditioned_direct(tensors, *, stage1_payload,
         )
     return _unconditioned_model
 
+# ---------------------------------------- HELD-OUT MODEL (LOVO) ---------------------------------------- #
+def model_stage2_direct_delta_alpha_held_out(
+        y_rssi, ptx_meas, lam, D, depth, sigma_emp,
+        tx_idx, TXA, rx_idx, RXA, tag_idx, T, *,
+        stage1_payload,
+        tie_rx_to_tx=True,
+        learn_rssi_offset=False,
+        rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB,
+        replica_M=1,
+        held_out_prior_scale=0.20):
+    """LOVO held-out model: single pooled delta_alpha_held_out, no VWC label or plate."""
+    N = len(ptx_meas) if y_rssi is None else len(y_rssi)
+    beta      = _sample_seq_normal('beta',    torch.tensor(1.0), torch.tensor(1.0), stage1_payload)
+    lpol      = _sample_seq_normal('L_pol',   torch.tensor(6.0), torch.tensor(0.5), stage1_payload)
+    alpha_dry = _sample_seq_halfnormal('alpha_dry', torch.tensor(0.2), stage1_payload)
+    _sample_seq_normal('mu_GTX',   torch.tensor(6.0),  torch.tensor(2.0), stage1_payload)
+    _sample_seq_halfnormal('sigma_GTX', torch.tensor(2.0), stage1_payload)
+    _sample_seq_normal('mu_CL',    torch.tensor(3.0),  torch.tensor(2.5), stage1_payload)
+    _sample_seq_halfnormal('sigma_CL',  torch.tensor(2.5), stage1_payload)
+    _sample_seq_normal('mu_RCS',   torch.tensor(-1.0), torch.tensor(5.0), stage1_payload)
+    _sample_seq_halfnormal('sigma_RCS', torch.tensor(5.0), stage1_payload)
+    rcs_loc, rcs_sd = _expand_stats_or_fallback('RCS_tag', T, -1.0, 5.0, stage1_payload)
+    gtx_loc, gtx_sd = _expand_stats_or_fallback('G_TX',    TXA, 6.0, 2.0, stage1_payload)
+    ctx_loc, ctx_sd = _expand_stats_or_fallback('C_TX',    TXA, 3.0, 2.5, stage1_payload)
+    with pyro.plate('tag_plate', T):
+        rcs_tag = pyro.sample('RCS_tag', dist.Normal(rcs_loc, rcs_sd.clamp_min(1e-6)))
+    with pyro.plate('tx_ant_plate', TXA):
+        gtx_db = pyro.sample('G_TX', dist.Normal(gtx_loc, gtx_sd.clamp_min(1e-6)))
+        cl_db  = pyro.sample('C_TX', dist.Normal(ctx_loc, ctx_sd.clamp_min(1e-6)))
+    if tie_rx_to_tx:
+        crx_db = cl_db
+    else:
+        grx_loc, grx_sd = _expand_stats_or_fallback('G_RX', RXA, 6.0, 2.0, stage1_payload)
+        crx_loc, crx_sd = _expand_stats_or_fallback('C_RX', RXA, 3.0, 2.5, stage1_payload)
+        with pyro.plate('rx_ant_plate', RXA):
+            pyro.sample('G_RX', dist.Normal(grx_loc, grx_sd.clamp_min(1e-6)))
+            crx_db = pyro.sample('C_RX', dist.Normal(crx_loc, crx_sd.clamp_min(1e-6)))
+    sigma0 = torch.tensor(float(rssi_resolution_db) / np.sqrt(12.0 * max(int(replica_M), 1)))
+    sigma_rx = _sample_seq_halfnormal('sigma_rx', sigma0, stage1_payload)
+    if learn_rssi_offset:
+        offset_rx = pyro.sample('offset_rx', dist.Normal(torch.zeros(RXA), torch.ones(RXA)))
+    else:
+        offset_rx = torch.zeros(RXA)
+    # Single pooled delta_alpha — fixed HalfNormal(0.20), no VWC label
+    delta_alpha_held_out = pyro.sample(
+        'delta_alpha_held_out',
+        dist.HalfNormal(torch.tensor(float(held_out_prior_scale)))
+    )
+    with pyro.plate('data_plate', N):
+        total_alpha = alpha_dry + delta_alpha_held_out
+        mu_pred = mu_wet_predictor_direct(
+            ptx_meas, gtx_db[tx_idx], (cl_db[tx_idx] + crx_db[rx_idx]) / 2,
+            rcs_tag[tag_idx], D, lam, beta, lpol, total_alpha, depth
+        ) + offset_rx[rx_idx]
+        if sigma_emp is not None:
+            sigma_obs = torch.sqrt(sigma_rx ** 2 + sigma_emp ** 2)
+        else:
+            sigma_obs = sigma_rx.expand(N)
+        if y_rssi is not None:
+            pyro.sample('obs', dist.Normal(mu_pred, sigma_obs.clamp_min(1e-4)), obs=y_rssi)
+        else:
+            return pyro.sample('obs', dist.Normal(mu_pred, sigma_obs.clamp_min(1e-4)))
+
+
+def _build_held_out_model_closure(tensors, *, stage1_payload, tie_rx_to_tx=True,
+                                   learn_rssi_offset=False,
+                                   rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB,
+                                   replica_M=1, held_out_prior_scale=0.20):
+    y, ptx, lam, D, depth, _vwc, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T = tensors
+    def _model():
+        return model_stage2_direct_delta_alpha_held_out(
+            y, ptx, lam, D, depth, sigma_emp,
+            tx_idx, TXA, rx_idx, RXA, tag_idx, T,
+            stage1_payload=stage1_payload,
+            tie_rx_to_tx=tie_rx_to_tx,
+            learn_rssi_offset=learn_rssi_offset,
+            rssi_resolution_db=rssi_resolution_db,
+            replica_M=replica_M,
+            held_out_prior_scale=held_out_prior_scale,
+        )
+    return _model
+
+
+def fit_stage2_held_out(df_held_out, mapping, *, stage1_payload, total_steps=6000, lr=5e-3,
+                         seed=0, rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB,
+                         replica_M=1, verbose=True, held_out_prior_scale=0.20):
+    """SVI inference on a held-out VWC level using the label-free pooled model."""
+    pyro.set_rng_seed(seed)
+    pyro.clear_param_store()
+    df_use = _filter_df_for_antenna(df_held_out,
+                                    mapping.get('keep_only_ant'),
+                                    mapping.get('force_monostatic', False),
+                                    mapping.get('require_tx_eq_rx', False))
+    y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T, _ = \
+        make_tensors_wet(df_use, mapping['tx'], mapping['rx'], mapping['tag'],
+                         mapping.get('force_monostatic', False))
+    tensors = (y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T)
+    model_closure = _build_held_out_model_closure(
+        tensors, stage1_payload=stage1_payload,
+        tie_rx_to_tx=mapping.get('tie_rx_to_tx', True),
+        rssi_resolution_db=rssi_resolution_db,
+        replica_M=replica_M,
+        held_out_prior_scale=held_out_prior_scale,
+    )
+    guide = AutoNormal(model_closure)
+    schedule = default_training_scheme(total_steps)
+    lr_mults = [2.0, 1.0, 0.4]
+    losses = []
+    for ph, lrm in zip(schedule, lr_mults):
+        lph = _run_svi_phase(model_closure, guide, steps=ph['steps'], lr=lr * lrm,
+                             verbose=verbose, phase_name=f"held_out_{ph['name']}")
+        losses.extend(lph)
+    return guide, model_closure, tensors, losses
+
 def _run_svi_phase(model_closure, guide, *, steps, lr, clip_norm=5.0, verbose=True, phase_name='phase'):
     svi = SVI(model_closure, guide, ClippedAdam({'lr':lr,'clip_norm':clip_norm}), Trace_ELBO())
     losses=[]
@@ -1339,6 +1453,10 @@ def _parse_args():
 
 # ---------------------------------------------------------------- MAIN ------------------------------------------------------------- #
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     args = _parse_args()
     verbose = not args.quiet
     

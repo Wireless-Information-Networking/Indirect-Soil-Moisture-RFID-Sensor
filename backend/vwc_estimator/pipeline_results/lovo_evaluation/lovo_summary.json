@@ -1,0 +1,180 @@
+{
+  "eval_mode": "lovo",
+  "inference_method": "SVI (AutoNormal mean-field)",
+  "coverage_note": "PICP values are pre-recalibration. AutoNormal mean-field underestimates posterior variance; reported coverage is a lower bound on true coverage.",
+  "held_out_prior": "HalfNormal(0.2) \u2014 fixed, no VWC label",
+  "stage1_reused": true,
+  "interpolation_baseline_note": "The pooled 90/10 results (run_summary_*.json) remain intact as the interpolation / seen-levels baseline. LOVO figures reflect estimation of unseen VWC levels.",
+  "n_folds": 4,
+  "vwc_levels_pct": [
+    4.0,
+    8.0,
+    12.0,
+    16.0
+  ],
+  "porosity": 0.45,
+  "svi_steps_s2": 10000,
+  "svi_steps_s3": 4000,
+  "n_posterior_samples": 2000,
+  "seed": 42,
+  "aggregate_metrics": {
+    "n_folds": 4,
+    "vwc_mae_pct": 2.7842031717300415,
+    "vwc_rmse_pct": 3.4742811953937274,
+    "vwc_r2": 0.3964685087666766,
+    "nlpd": 5.85453280504006,
+    "PICP_50": 0.25,
+    "PICP_80": 0.25,
+    "PICP_90": 0.25,
+    "PICP_95": 0.25
+  },
+  "per_level_table": [
+    {
+      "vwc_true_pct": 4.0,
+      "vwc_pred_mean_pct": 5.1803975105285645,
+      "vwc_pred_std_pct": 0.4365294277667999,
+      "abs_error_pct": 1.1803975105285645,
+      "vwc_units": "pct_vwc",
+      "ci_50": [
+        4.889593601226807,
+        5.459307670593262
+      ],
+      "ci_80": [
+        4.621185302734375,
+        5.757016658782959
+      ],
+      "ci_90": [
+        4.500158309936523,
+        5.93850040435791
+      ],
+      "ci_95": [
+        4.366943359375,
+        6.070363998413086
+      ]
+    },
+    {
+      "vwc_true_pct": 8.0,
+      "vwc_pred_mean_pct": 12.253497123718262,
+      "vwc_pred_std_pct": 1.3759831190109253,
+      "abs_error_pct": 4.253497123718262,
+      "vwc_units": "pct_vwc",
+      "ci_50": [
+        11.303139686584473,
+        13.113701820373535
+      ],
+      "ci_80": [
+        10.573288917541504,
+        14.038555145263672
+      ],
+      "ci_90": [
+        10.134723663330078,
+        14.742514610290527
+      ],
+      "ci_95": [
+        9.739801406860352,
+        15.178832054138184
+      ]
+    },
+    {
+      "vwc_true_pct": 12.0,
+      "vwc_pred_mean_pct": 11.652069091796875,
+      "vwc_pred_std_pct": 1.627714991569519,
+      "abs_error_pct": 0.347930908203125,
+      "vwc_units": "pct_vwc",
+      "ci_50": [
+        10.508134841918945,
+        12.680231094360352
+      ],
+      "ci_80": [
+        9.670228958129883,
+        13.781414985656738
+      ],
+      "ci_90": [
+        9.147439002990723,
+        14.630607604980469
+      ],
+      "ci_95": [
+        8.710188865661621,
+        15.158930778503418
+      ]
+    },
+    {
+      "vwc_true_pct": 16.0,
+      "vwc_pred_mean_pct": 10.645012855529785,
+      "vwc_pred_std_pct": 1.1322544813156128,
+      "abs_error_pct": 5.354987144470215,
+      "vwc_units": "pct_vwc",
+      "ci_50": [
+        9.864969253540039,
+        11.371248245239258
+      ],
+      "ci_80": [
+        9.26933765411377,
+        12.087810516357422
+      ],
+      "ci_90": [
+        8.83803653717041,
+        12.62965202331543
+      ],
+      "ci_95": [
+        8.558602333068848,
+        13.014062881469727
+      ]
+    }
+  ],
+  "fold_results": [
+    {
+      "fold_level_pct": 4.0,
+      "vwc_pred_mean": 5.1803975105285645,
+      "vwc_pred_std": 0.4365294277667999,
+      "total_alpha_mean": 1.3202922344207764,
+      "total_alpha_std": 0.03935834765434265,
+      "train_levels_pct": [
+        8.0,
+        12.0,
+        16.0
+      ],
+      "fold_time_s": 193.1183819770813
+    },
+    {
+      "fold_level_pct": 8.0,
+      "vwc_pred_mean": 12.253497123718262,
+      "vwc_pred_std": 1.3759831190109253,
+      "total_alpha_mean": 6.058277130126953,
+      "total_alpha_std": 0.041275881230831146,
+      "train_levels_pct": [
+        4.0,
+        12.0,
+        16.0
+      ],
+      "fold_time_s": 196.79738974571228
+    },
+    {
+      "fold_level_pct": 12.0,
+      "vwc_pred_mean": 11.652069091796875,
+      "vwc_pred_std": 1.627714991569519,
+      "total_alpha_mean": 7.068117141723633,
+      "total_alpha_std": 0.04202805832028389,
+      "train_levels_pct": [
+        4.0,
+        8.0,
+        16.0
+      ],
+      "fold_time_s": 191.7392327785492
+    },
+    {
+      "fold_level_pct": 16.0,
+      "vwc_pred_mean": 10.645012855529785,
+      "vwc_pred_std": 1.1322544813156128,
+      "total_alpha_mean": 7.2566070556640625,
+      "total_alpha_std": 0.041444335132837296,
+      "train_levels_pct": [
+        4.0,
+        8.0,
+        12.0
+      ],
+      "fold_time_s": 191.11517882347107
+    }
+  ],
+  "total_sweep_time_s": 772.7813215255737
+}

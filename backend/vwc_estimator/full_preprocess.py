@@ -51,15 +51,15 @@ def validate_vwc_levels(df, expected_levels=[4, 8, 12, 16, 20]):
     return df
 
 def prepare_wet_soil_data():
+    _data_root = Path(__file__).parent.parent.parent / "data"
     # Load the VWC datasets (excluding the dry soil distance dataset)
-    raw_df4  = dm.load_measurements(r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/03-VWC-04", False)
-    raw_df8  = dm.load_measurements(r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/04-VWC-08", False)
-    raw_df12 = dm.load_measurements(r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/05-VWC-12", False)
-    raw_df16 = dm.load_measurements(r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/06-VWC-16", False)
-    raw_df20 = dm.load_measurements(r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/07-VWC-20", False)
-    
-    # Concatenate all wet soil datasets
-    raw_df = pd.concat([raw_df4, raw_df8, raw_df12, raw_df16, raw_df20], ignore_index=True)
+    raw_df4  = dm.load_measurements(str(_data_root / "03-VWC-04"), False)
+    raw_df8  = dm.load_measurements(str(_data_root / "04-VWC-08"), False)
+    raw_df12 = dm.load_measurements(str(_data_root / "05-VWC-12"), False)
+    raw_df16 = dm.load_measurements(str(_data_root / "06-VWC-16"), False)
+
+    # Concatenate wet soil datasets — VWC=20% excluded by design
+    raw_df = pd.concat([raw_df4, raw_df8, raw_df12, raw_df16], ignore_index=True)
 
     # Filter data to only 29 dBm
     raw_df = raw_df[np.abs(raw_df['power_dbm'] - 29.0) < 0.1].copy()
@@ -97,7 +97,7 @@ def prepare_wet_soil_data():
         df['vwc'] = df['vwc'] * 100  # Convert to percentage
     
     # Map to known experimental levels instead of simple rounding
-    experimental_levels = [4, 8, 12, 16, 20]
+    experimental_levels = [4, 8, 12, 16]
     df['vwc'] = map_vwc_to_experimental_levels(df['vwc'].values, experimental_levels)
 
     df["rssi"] = df["rssi_mean"]
@@ -117,7 +117,7 @@ def prepare_wet_soil_data():
     print(f"VWC range in dataset: {df_ant2['vwc'].min():.1f} - {df_ant2['vwc'].max():.1f}%")
     print(f"Number of unique VWC levels: {df_ant2['vwc'].nunique()}")
     
-    df_ant2 = validate_vwc_levels(df_ant2)
+    df_ant2 = validate_vwc_levels(df_ant2, expected_levels=[4, 8, 12, 16])
     return df_ant2
 
 # Add to baseline_preprocess.py, full_preprocess.py, differential_preprocess.py

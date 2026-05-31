@@ -6,26 +6,102 @@
   ],
   "individual_results": {
     "full_regression": {
+      "N_test": 66,
+      "mae": 2.284936237516591,
+      "mae_ci95": [
+        1.8241737722253122,
+        2.7508904692061207
+      ],
+      "rmse": 2.915603765968399,
+      "rmse_ci95": [
+        2.389686833843893,
+        3.42866330240554
+      ],
+      "r2": 0.8361956697749009,
+      "r2_ci95": [
+        0.7590532824936643,
+        0.8802215352200762
+      ],
+      "bootstrap_n_resamples": 2000,
+      "bootstrap_seed": 42,
       "completed": true,
-      "n_test_samples": 67,
-      "rmse": 1.3397190167757114,
-      "mae": 1.0536192406374982,
-      "r2": 0.9632748607818127,
-      "model_type": "full_regression"
+      "units": "dBm_rssi",
+      "eval_mode": "pooled_interpolation",
+      "inference": "SVI_posterior_mean",
+      "model_type": "full_regression",
+      "test_set_note": "wet_test.csv, genuine held-out RSSI evaluation"
     },
     "vwc_estimator": {
       "completed": true,
-      "n_test_samples": 173,
-      "vwc_rmse": 0.2903022312738219,
-      "vwc_mae": 0.25559028848627313,
-      "vwc_r2": 0.0,
+      "N_test": 66,
+      "n_test_samples": 66,
+      "vwc_mae": 1.6384269468712085,
+      "vwc_rmse": 2.000659064391373,
+      "vwc_r2": 0.7896297607377772,
+      "vwc_units": "pct_vwc",
       "model_parameters": {
-        "k_mean": 0.12,
-        "p_mean": 1.8,
-        "porosity": 0.45
+        "k": {
+          "mean": 7.60881233215332,
+          "std": 1.0041871070861816
+        },
+        "p": {
+          "mean": 1.489875078201294,
+          "std": 0.12326271831989288
+        }
       },
-      "model_type": "vwc_estimator_fallback",
-      "note": "Fallback evaluation using literature estimates"
+      "model_type": "power",
+      "detailed_metrics": {
+        "svi": {
+          "N_test": 66,
+          "mae": 1.6384269468712085,
+          "mae_ci95": [
+            1.3563463124361905,
+            1.9028172816290998
+          ],
+          "rmse": 2.000659064391373,
+          "rmse_ci95": [
+            1.7915487637212655,
+            2.188258108938284
+          ],
+          "r2": 0.7896297607377772,
+          "r2_ci95": [
+            0.7444266694402359,
+            0.8168051718438166
+          ],
+          "bootstrap_n_resamples": 2000,
+          "bootstrap_seed": 42,
+          "picp_50": 0.3181818181818182,
+          "picp_50_ci95": [
+            0.21212121212121213,
+            0.4393939393939394
+          ],
+          "picp_80": 0.3181818181818182,
+          "picp_80_ci95": [
+            0.21212121212121213,
+            0.4393939393939394
+          ],
+          "picp_90": 0.7424242424242424,
+          "picp_90_ci95": [
+            0.6363636363636364,
+            0.8484848484848485
+          ],
+          "picp_95": 0.7424242424242424,
+          "picp_95_ci95": [
+            0.6363636363636364,
+            0.8484848484848485
+          ],
+          "nlpd": 2.609521108047477,
+          "nlpd_ci95": [
+            2.3739192174529804,
+            2.836791373180997
+          ],
+          "inference": "SVI",
+          "vwc_units": "pct_vwc",
+          "inversion": "s=10^(alpha/(10p))/k, VWC=phi*s*100",
+          "eval_mode": "pooled_interpolation",
+          "test_set_note": "alpha_wet from Stage-2 posterior mean at matching VWC level"
+        }
+      }
     }
   },
   "test_datasets_found": [
@@ -33,8 +109,8 @@
     "vwc_estimator"
   ],
   "vwc_performance": {
-    "rmse": 0.2903022312738219,
-    "mae": 0.25559028848627313,
-    "r2": 0.0
+    "rmse": 2.000659064391373,
+    "mae": 1.6384269468712085,
+    "r2": 0.7896297607377772
   }
 }

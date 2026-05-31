@@ -797,13 +797,40 @@ def evaluate_model_on_test_data(
     ss_res = np.sum((vwc_test_np - vwc_pred_test_svi_np) ** 2)
     ss_tot = np.sum((vwc_test_np - vwc_mean) ** 2)
     svi_metrics["vwc_r2"] = float(1 - (ss_res / ss_tot)) if ss_tot > 0 else np.nan
-    
+
     alpha_test_np = alpha_wet_test_obs.detach().cpu().numpy()
     alpha_pred_test_svi_np = alpha_pred_test_svi.detach().cpu().numpy()
     alpha_mean = np.mean(alpha_test_np)
     ss_res_alpha = np.sum((alpha_test_np - alpha_pred_test_svi_np) ** 2)
     ss_tot_alpha = np.sum((alpha_test_np - alpha_mean) ** 2)
     svi_metrics["alpha_r2"] = float(1 - (ss_res_alpha / ss_tot_alpha)) if ss_tot_alpha > 0 else np.nan
+
+    # Bootstrap confidence intervals (add to existing metrics without replacing them)
+    try:
+        from metrics_utils import bootstrap_metric_cis
+        _boot_svi = bootstrap_metric_cis(
+            vwc_test_np, vwc_pred_test_svi_np,
+            vwc_pred_test_samples_svi.numpy(),
+            n_boot=2000, seed=42,
+        )
+        svi_metrics.update({
+            "N_test":        _boot_svi["N_test"],
+            "vwc_units":     "pct_vwc",
+            "mae_ci95":      _boot_svi["mae_ci95"],
+            "rmse_ci95":     _boot_svi["rmse_ci95"],
+            "r2_ci95":       _boot_svi["r2_ci95"],
+            "picp_50":       _boot_svi.get("picp_50"),
+            "picp_50_ci95":  _boot_svi.get("picp_50_ci95"),
+            "picp_80":       _boot_svi.get("picp_80"),
+            "picp_80_ci95":  _boot_svi.get("picp_80_ci95"),
+            "picp_90_ci95":  _boot_svi.get("picp_90_ci95"),
+            "picp_95_ci95":  _boot_svi.get("picp_95_ci95"),
+            "nlpd_ci95":     _boot_svi.get("nlpd_ci95"),
+            "bootstrap_n_resamples": 2000,
+            "eval_mode":     "pooled_interpolation",
+        })
+    except Exception as _be:
+        svi_metrics["bootstrap_error"] = str(_be)
     
     test_results["svi"] = {
         "metrics": svi_metrics,
@@ -907,10 +934,36 @@ def evaluate_model_on_test_data(
         vwc_pred_test_mcmc_np = vwc_pred_test_mcmc.detach().cpu().numpy()
         ss_res_mcmc = np.sum((vwc_test_np - vwc_pred_test_mcmc_np) ** 2)
         mcmc_metrics["vwc_r2"] = float(1 - (ss_res_mcmc / ss_tot)) if ss_tot > 0 else np.nan
-        
+
         alpha_pred_test_mcmc_np = alpha_pred_test_mcmc.detach().cpu().numpy()
         ss_res_alpha_mcmc = np.sum((alpha_test_np - alpha_pred_test_mcmc_np) ** 2)
         mcmc_metrics["alpha_r2"] = float(1 - (ss_res_alpha_mcmc / ss_tot_alpha)) if ss_tot_alpha > 0 else np.nan
+
+        try:
+            from metrics_utils import bootstrap_metric_cis
+            _boot_mc = bootstrap_metric_cis(
+                vwc_test_np, vwc_pred_test_mcmc_np,
+                vwc_pred_test_samples_mcmc.numpy(),
+                n_boot=2000, seed=42,
+            )
+            mcmc_metrics.update({
+                "N_test":        _boot_mc["N_test"],
+                "vwc_units":     "pct_vwc",
+                "mae_ci95":      _boot_mc["mae_ci95"],
+                "rmse_ci95":     _boot_mc["rmse_ci95"],
+                "r2_ci95":       _boot_mc["r2_ci95"],
+                "picp_50":       _boot_mc.get("picp_50"),
+                "picp_50_ci95":  _boot_mc.get("picp_50_ci95"),
+                "picp_80":       _boot_mc.get("picp_80"),
+                "picp_80_ci95":  _boot_mc.get("picp_80_ci95"),
+                "picp_90_ci95":  _boot_mc.get("picp_90_ci95"),
+                "picp_95_ci95":  _boot_mc.get("picp_95_ci95"),
+                "nlpd_ci95":     _boot_mc.get("nlpd_ci95"),
+                "bootstrap_n_resamples": 2000,
+                "eval_mode":     "pooled_interpolation",
+            })
+        except Exception as _be:
+            mcmc_metrics["bootstrap_error"] = str(_be)
         
         test_results["mcmc"] = {
             "metrics": mcmc_metrics,

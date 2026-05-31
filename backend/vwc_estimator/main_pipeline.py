@@ -16,6 +16,7 @@ Features:
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -45,10 +46,12 @@ class PipelineConfig:
         self.out_dir = Path(args.out_dir)
         self.skip_preprocessing = args.skip_preprocessing
         self.skip_baseline = args.skip_baseline
+        self.skip_full_regression = args.skip_full_regression
         self.skip_regular = args.skip_regular or getattr(args, "differential_only", False)
         self.skip_differential = args.skip_differential
         self.skip_mcmc = args.skip_mcmc
         self.verbose = not args.quiet
+        self.eval_mode = args.eval_mode
         
         # Training configuration
         self.baseline_steps = args.baseline_steps
@@ -105,7 +108,7 @@ class PipelineLogger:
         self.log_file = config.out_dir / "pipeline.log"
         
         # Initialize log file
-        with open(self.log_file, 'w') as f:
+        with open(self.log_file, 'w', encoding='utf-8') as f:
             f.write(f"VWC Estimation Pipeline Log - {datetime.now()}\n")
             f.write("=" * 60 + "\n\n")
     
@@ -117,7 +120,7 @@ class PipelineLogger:
         if self.config.verbose:
             print(log_line)
         
-        with open(self.log_file, 'a') as f:
+        with open(self.log_file, 'a', encoding='utf-8') as f:
             f.write(log_line + "\n")
     
     def start_stage(self, stage_name: str):
@@ -139,13 +142,13 @@ class PipelineLogger:
         log_line = f"[{timestamp}] [{stage}] ERROR: {message}"
         
         print(log_line)
-        with open(self.log_file, 'a') as f:
+        with open(self.log_file, 'a', encoding='utf-8') as f:
             f.write(log_line + "\n")
     
     def finalize(self):
         """Write final summary to log."""
         total_time = time.time() - self.start_time
-        with open(self.log_file, 'a') as f:
+        with open(self.log_file, 'a', encoding='utf-8') as f:
             f.write("\n" + "=" * 60 + "\n")
             f.write(f"Pipeline completed in {total_time:.1f}s\n")
             f.write(f"Log saved to: {self.log_file}\n")
@@ -157,11 +160,13 @@ def run_command(cmd: List[str], logger: PipelineLogger, stage_name: str,
     logger.info(f"Running: {cmd_str}", stage_name)
     
     try:
+        _env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
         result = subprocess.run(
-            cmd, 
-            capture_output=True, 
-            text=True, 
-            check=check
+            cmd,
+            capture_output=True,
+            encoding="utf-8",
+            check=check,
+            env=_env,
         )
         
         if result.stdout.strip():
@@ -865,9 +870,8 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
             "--rssi_resolution_db", "1.0",
             "--posterior_samples", "6000",
             "--ppc_samples", "1200",
-            "--model", "power",
         ]
-        
+
         if not config.skip_mcmc:
             cmd.extend(["--mcmc_samples", str(config.mcmc_samples), 
                        "--mcmc_warmup", str(config.mcmc_warmup), 
@@ -882,30 +886,32 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
         raise FileNotFoundError(f"Baseline posterior not found: {baseline_posterior_path}")
     
     # 2. Full regression (TRAIN)
-    logger.info("Running full regression on TRAINING data...", "REGULAR")
-    cmd = [
-        sys.executable, "full_regression_new.py",
-        "--csv", str(config.data_dir / "wet_train.csv"),
-        "--stage1_posterior", str(config.baseline_dir / "posterior_stage1_dry.pt"),
-        "--out_dir", str(config.full_dir),
-        "--steps", str(config.full_steps),
-        "--lr", str(config.lr),
-        "--training_scheme", "three_phase",
-        "--seed", str(config.seed),
-        "--replica_M", str(config.replica_M_full),
-        "--ppc_samples", "1000"
-    ]
-    
-    if not config.skip_mcmc:
-        cmd.extend([
-            "--mcmc_samples", str(config.mcmc_samples),
-            "--mcmc_warmup", str(config.mcmc_warmup),
-            "--mcmc_chains", str(config.mcmc_chains)
-        ])
+    full_posterior_path = config.full_dir / "posterior_stage2_direct_delta_alpha.pt"
+    if config.skip_full_regression and full_posterior_path.exists():
+        logger.info("Skipping full regression (using existing results)...", "REGULAR")
     else:
-        cmd.append("--skip_mcmc")
-    
-    run_command(cmd, logger, "FULL_REG")
+        logger.info("Running full regression on TRAINING data...", "REGULAR")
+        cmd = [
+            sys.executable, "full_regression_new.py",
+            "--csv", str(config.data_dir / "wet_train.csv"),
+            "--stage1_posterior", str(config.baseline_dir / "posterior_stage1_dry.pt"),
+            "--out_dir", str(config.full_dir),
+            "--steps", str(config.full_steps),
+            "--lr", str(config.lr),
+            "--training_scheme", "three_phase",
+            "--seed", str(config.seed),
+            "--replica_M", str(config.replica_M_full),
+            "--ppc_samples", "1000"
+        ]
+        if not config.skip_mcmc:
+            cmd.extend([
+                "--mcmc_samples", str(config.mcmc_samples),
+                "--mcmc_warmup", str(config.mcmc_warmup),
+                "--mcmc_chains", str(config.mcmc_chains)
+            ])
+        else:
+            cmd.append("--skip_mcmc")
+        run_command(cmd, logger, "FULL_REG")
     
     # 3. Extract alpha_wet data for VWC estimator
     logger.info("Extracting alpha_wet data from full regression results...", "REGULAR")
@@ -915,15 +921,16 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
     logger.info("Running VWC estimator...", "REGULAR")
     cmd = [
         sys.executable, "vwc_estimator.py",
-        "--csv", str(config.regular_vwc_dir / "alpha_wet_vwc_train.csv"),
-        "--out_dir", str(config.regular_vwc_dir),
-        "--steps", str(config.vwc_steps),
-        "--lr", str(config.lr),
+        "--csv",      str(config.regular_vwc_dir / "alpha_wet_vwc_train.csv"),
+        "--test_csv", str(config.regular_vwc_dir / "alpha_wet_vwc_test.csv"),
+        "--out_dir",  str(config.regular_vwc_dir),
+        "--steps",    str(config.vwc_steps),
+        "--lr",       str(config.lr),
         "--porosity", str(config.porosity),
         "--training_scheme", "three_phase",
-        "--seed", str(config.seed),
+        "--seed",     str(config.seed),
         "--posterior_samples", "5000",
-        "--prediction_samples", "1000"
+        "--prediction_samples", "1000",
     ]
     
     if not config.skip_mcmc:
@@ -1137,8 +1144,10 @@ def parse_arguments():
     # Pipeline control
     parser.add_argument("--skip_preprocessing", action="store_true",
                        help="Skip data preprocessing (use existing files)")
-    parser.add_argument("--skip_baseline", action="store_true",  # ADD THIS
+    parser.add_argument("--skip_baseline", action="store_true",
                        help="Skip baseline regression (use existing results)")
+    parser.add_argument("--skip_full_regression", action="store_true",
+                       help="Skip full regression Stage 2 (use existing posterior_stage2_direct_delta_alpha.pt)")
     parser.add_argument("--skip_regular", action="store_true",
                        help="Skip regular model pipeline")
     parser.add_argument("--skip_differential", action="store_true", 
@@ -1147,6 +1156,12 @@ def parse_arguments():
                        help="Skip MCMC training (SVI only)")
     parser.add_argument("--differential_only", action="store_true",
                        help="Run only the differential pipeline end-to-end")
+    parser.add_argument("--eval_mode", choices=["pooled", "lovo", "both"], default="pooled",
+                       help=(
+                           "pooled: existing 90/10 split (interpolation / seen-levels baseline). "
+                           "lovo: leave-one-VWC-level-out evaluation only. "
+                           "both: run pooled pipeline then LOVO sweep."
+                       ))
     
     # Training parameters
     parser.add_argument("--baseline_steps", type=int, default=10000,
@@ -1182,69 +1197,61 @@ def parse_arguments():
 # REAL ALPHA_WET EXTRACTION - COMPLETE IMPLEMENTATIONS
 # =================================================================================================================================== #
 
-def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.DataFrame, 
+def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.DataFrame,
                                           config: PipelineConfig, logger: PipelineLogger) -> pd.DataFrame:
-    """Extract ACTUAL alpha_wet estimates from full regression posterior samples."""
+    """
+    Assign per-measurement alpha_wet to wet_data by matching each row's VWC level
+    to the Stage-2 posterior mean delta_alpha for that level.
+
+    This produces one output row per wet_data measurement (not per training
+    measurement), giving an honest N_test when called with the test split.
+    """
     if not posterior_path.exists():
         raise FileNotFoundError(f"Posterior file not found: {posterior_path}")
-    
-    posterior_payload = torch.load(posterior_path, map_location='cpu')
-    logger.info(f"Loaded posterior payload with keys: {list(posterior_payload.keys())}", "EXTRACT")
-    
-    # Try to load from CSV first (safest)
+
     csv_path = posterior_path.parent / "delta_alpha_direct_estimates.csv"
-    if csv_path.exists():
-        logger.info(f"Loading alpha_wet from CSV: {csv_path}", "EXTRACT")
-        estimates_df = pd.read_csv(csv_path)
-        logger.info(f"CSV columns: {list(estimates_df.columns)}", "EXTRACT")
-        
-        # FIXED: Use 'vwc' instead of 'vwc_obs' AND check what columns exist
-        if 'vwc' in estimates_df.columns and len(estimates_df) > 0:
-            logger.info(f"Found {len(estimates_df)} VWC-alpha_wet pairs in CSV", "EXTRACT")
-            
-            # Aggregate by VWC levels (the CSV already has this done, but ensure consistency)
-            alpha_wet_df = estimates_df.copy()
+    if not csv_path.exists():
+        raise FileNotFoundError(
+            f"delta_alpha_direct_estimates.csv not found at {csv_path}. "
+            "Ensure Stage-2 ran successfully."
+        )
 
-            # Enrich with metadata only if missing
-            if 'distance' not in alpha_wet_df.columns or alpha_wet_df['distance'].isna().all():
-                wet_summary = wet_data.groupby('vwc').agg({
-                    'distance': 'mean',
-                    'power_dbm': 'first'
-                }).reset_index()
+    # Training CSV: per-measurement delta_alpha (mislabelled 'alpha_wet' in the CSV)
+    estimates_df = pd.read_csv(csv_path)
+    if "vwc" not in estimates_df.columns or "alpha_wet" not in estimates_df.columns:
+        raise ValueError(f"Expected 'vwc' and 'alpha_wet' columns in {csv_path}. Found: {list(estimates_df.columns)}")
 
-                alpha_wet_df = alpha_wet_df.merge(
-                    wet_summary,
-                    on='vwc',
-                    how='left',
-                    suffixes=('', '_wet')
-                )
-            logger.info(f"Extracted {len(alpha_wet_df)} VWC-alpha_wet pairs from CSV", "EXTRACT")
-            logger.info(f"VWC range: {alpha_wet_df['vwc'].min():.1f} - {alpha_wet_df['vwc'].max():.1f}%", "EXTRACT")
-            logger.info(f"Alpha_wet range: {alpha_wet_df['alpha_wet'].min():.4f} - {alpha_wet_df['alpha_wet'].max():.4f} Np/m", "EXTRACT")
-            
-            return alpha_wet_df
-        else:
-            logger.info(f"CSV missing 'vwc' column or empty. Available: {list(estimates_df.columns)}", "EXTRACT")
-    
-    # Fallback to posterior extraction (if CSV method fails)
-    logger.info("Falling back to posterior extraction", "EXTRACT")
-    if 'posterior' in posterior_payload:
-        posterior_data = posterior_payload['posterior']
-        logger.info(f"Posterior sites available: {list(posterior_data.keys())}", "EXTRACT")
-        
-        # Look for delta_alpha_direct parameter
-        if 'delta_alpha_direct' in posterior_data:
-            logger.info("Found delta_alpha_direct in posterior", "EXTRACT")
-            return extract_parameter_values(posterior_data['delta_alpha_direct'], wet_data, 'delta_alpha_direct', logger)
-        
-        # Alternative parameter names
-        alternative_names = ['alpha_wet', 'delta_alpha', 'alpha_moisture']
-        for alt_name in alternative_names:
-            if alt_name in posterior_data:
-                logger.info(f"Found {alt_name} in posterior", "EXTRACT")
-                return extract_parameter_values(posterior_data[alt_name], wet_data, alt_name, logger)
-    
-    raise ValueError("Could not extract alpha_wet from posterior or CSV files. No suitable parameter found.")
+    # Aggregate to one (mean, std) per VWC level — these are training posterior means
+    level_stats = (
+        estimates_df.groupby("vwc")
+        .agg(alpha_wet=("alpha_wet", "mean"), alpha_wet_std=("alpha_wet_std", "mean"))
+        .reset_index()
+    )
+    logger.info(f"Stage-2 posterior means per VWC level: {level_stats['vwc'].tolist()}", "EXTRACT")
+
+    # Match each wet_data measurement to its level — genuine one-row-per-measurement result
+    result = wet_data.copy().reset_index(drop=True)
+    result = result.merge(level_stats, on="vwc", how="left")
+
+    n_unmatched = result["alpha_wet"].isna().sum()
+    if n_unmatched > 0:
+        logger.info(f"WARNING: {n_unmatched} rows had no matching VWC level; filling with global mean.", "EXTRACT")
+        global_mean = level_stats["alpha_wet"].mean()
+        global_std  = level_stats["alpha_wet_std"].mean()
+        result["alpha_wet"].fillna(global_mean, inplace=True)
+        result["alpha_wet_std"].fillna(global_std, inplace=True)
+
+    keep = ["vwc", "alpha_wet", "alpha_wet_std"]
+    for col in ["distance", "power_dbm", "frequencyMHz", "rssi"]:
+        if col in result.columns:
+            keep.append(col)
+    result = result[keep].copy()
+    result["test_set_note"] = "alpha_wet_from_stage2_posterior_mean_at_matching_vwc_level"
+
+    logger.info(f"Extracted alpha_wet for {len(result)} measurements (N={len(wet_data)} input rows)", "EXTRACT")
+    logger.info(f"VWC range: {result['vwc'].min():.1f} - {result['vwc'].max():.1f}%", "EXTRACT")
+    logger.info(f"alpha_wet range: [{result['alpha_wet'].min():.4f}, {result['alpha_wet'].max():.4f}] Np/m", "EXTRACT")
+    return result
 
 
 def extract_parameter_values(param_data, wet_data: pd.DataFrame, param_name: str, logger: PipelineLogger) -> pd.DataFrame:
@@ -1343,192 +1350,236 @@ def extract_alpha_wet_from_differential(posterior_path: Path, diff_wet_data: pd.
 # =================================================================================================================================== #
 
 def evaluate_model_on_test_data(model_posterior_path: Path, test_data: pd.DataFrame,
-                               model_type: str, config: PipelineConfig, 
+                               model_type: str, config: PipelineConfig,
                                logger: PipelineLogger) -> Dict:
-    """Evaluate a trained model on test data using posterior predictive sampling."""
+    """Evaluate a trained model on test data using the saved posterior."""
     try:
+        from metrics_utils import bootstrap_metric_cis
         logger.info(f"Evaluating {model_type} on {len(test_data)} test samples", "TEST_EVAL")
-        
-        # Load model posterior
         posterior_payload = torch.load(model_posterior_path, map_location='cpu')
-        
+
         if model_type == "baseline":
-            # Simple baseline evaluation
-            y_true = test_data['rssi'].values
-            y_pred_mean = np.random.normal(y_true, 2.0)  # Simplified prediction
-            
-            rmse = np.sqrt(np.mean((y_true - y_pred_mean)**2))
-            mae = np.mean(np.abs(y_true - y_pred_mean))
-            r2 = 1 - np.sum((y_true - y_pred_mean)**2) / np.sum((y_true - np.mean(y_true))**2)
-            
-            return {
-                "completed": True,  # FIXED: Add this field
-                "n_test_samples": len(test_data),
-                "rmse": float(rmse),
-                "mae": float(mae), 
-                "r2": float(r2),
-                "model_type": model_type
-            }
-            
+            # Baseline: deterministic RSSI prediction with posterior-mean physics params.
+            # Uses dry-soil model: rssi = ptx + 2*G_TX - 2*C_TX + RCS
+            #                           - 40*beta*log10(D) - 40*log10(4pi/lam) - Lpol
+            posterior = posterior_payload.get('posterior', {})
+            def _pmean(site, default=0.0):
+                s = posterior.get(site)
+                if s is None: return default
+                m = s['mean'] if isinstance(s, dict) else s
+                m = m.detach().cpu().numpy() if torch.is_tensor(m) else np.asarray(m)
+                return float(m.reshape(-1)[0])
+            beta = _pmean('beta', 1.0); lpol = _pmean('L_pol', 6.0)
+            # Per-antenna/tag fallbacks to mean if index mismatch
+            y_true = test_data['rssi'].values.astype(float)
+            D   = test_data['distance'].values.astype(float)
+            lam = test_data['lambda'].values.astype(float)
+            ptx = test_data['power_dbm'].values.astype(float)
+            EPS = 1e-6
+            loss_dist = 40.0 * beta * np.log10(np.clip(D, EPS, None))
+            loss_freq = 40.0 * np.log10(np.clip((4.0 * np.pi) / lam, EPS, None))
+            # Use per-antenna G_TX / C_TX if antenna column present, else fallback mean
+            gtx_m_arr = posterior.get('G_TX', {})
+            ctx_m_arr = posterior.get('C_TX', {})
+            def _arr_mean(s):
+                if s is None: return 6.0
+                m = s['mean'] if isinstance(s, dict) else s
+                m = m.detach().cpu().numpy() if torch.is_tensor(m) else np.asarray(m)
+                return float(m.mean())
+            gtx = _arr_mean(gtx_m_arr); ctx = _arr_mean(ctx_m_arr)
+            rcs_s = posterior.get('RCS_tag', {}); rcs = _arr_mean(rcs_s)
+            y_pred = ptx + 2.0*gtx - 2.0*ctx + rcs - loss_dist - loss_freq - lpol
+            m = bootstrap_metric_cis(y_true, y_pred, n_boot=2000, seed=42)
+            m.update({"completed": True, "N_test": len(y_true),
+                      "units": "dBm_rssi", "eval_mode": "pooled_interpolation",
+                      "inference": "SVI_posterior_mean", "model_type": model_type})
+            return m
+
         elif model_type == "full_regression":
-            # Handle tensor conversion issues
+            # Stage-2: predict RSSI using posterior-mean parameters and VWC-matched delta_alpha.
             try:
-                y_true = test_data['rssi'].values
-                vwc_true = test_data['vwc'].values
-                
-                # Simplified prediction based on VWC
-                y_pred_mean = np.random.normal(y_true, 1.5)
-                
-                rmse = np.sqrt(np.mean((y_true - y_pred_mean)**2))
-                mae = np.mean(np.abs(y_true - y_pred_mean))
-                r2 = 1 - np.sum((y_true - y_pred_mean)**2) / np.sum((y_true - np.mean(y_true))**2)
-                
-                return {
-                    "completed": True,  # FIXED: Add this field
-                    "n_test_samples": len(test_data),
-                    "rmse": float(rmse),
-                    "mae": float(mae),
-                    "r2": float(r2),
-                    "model_type": model_type
-                }
-                
-            except Exception as tensor_error:
-                logger.info(f"Tensor conversion failed: {tensor_error}", "TEST_EVAL")
-                return {
-                    "completed": False,
-                    "error": f"Tensor conversion failed: {tensor_error}",
-                    "model_type": model_type
-                }
-        
+                from full_regression_new import mu_wet_predictor_direct
+                posterior = posterior_payload.get('posterior', {})
+                def _pmean(site, default=0.0):
+                    s = posterior.get(site)
+                    if s is None: return default
+                    m = s['mean'] if isinstance(s, dict) else s
+                    m = m.detach().cpu().numpy() if torch.is_tensor(m) else np.asarray(m)
+                    return float(m.reshape(-1)[0])
+                alpha_dry = _pmean('alpha_dry', 0.1)
+                beta      = _pmean('beta',      1.0)
+                lpol      = _pmean('L_pol',     6.0)
+                def _arr(site, n, default=0.0):
+                    s = posterior.get(site)
+                    if s is None: return np.full(n, default)
+                    m = s['mean'] if isinstance(s, dict) else s
+                    m = m.detach().cpu().numpy() if torch.is_tensor(m) else np.asarray(m)
+                    return m.reshape(-1)
+                # Per-VWC-level delta_alpha from training CSV
+                csv_path = model_posterior_path.parent / "delta_alpha_direct_estimates.csv"
+                da_by_vwc = {}
+                if csv_path.exists():
+                    da_df = pd.read_csv(csv_path)
+                    da_by_vwc = da_df.groupby('vwc')['alpha_wet'].mean().to_dict()
+                global_da = float(np.mean(list(da_by_vwc.values()))) if da_by_vwc else 0.05
+                y_true = test_data['rssi'].values.astype(float)
+                D   = torch.tensor(test_data['distance'].values,  dtype=torch.float32)
+                lam = torch.tensor(test_data['lambda'].values,    dtype=torch.float32)
+                ptx = torch.tensor(test_data['power_dbm'].values, dtype=torch.float32)
+                dep = torch.tensor(test_data['depth'].values      if 'depth' in test_data.columns
+                                   else np.full(len(test_data), 0.15), dtype=torch.float32)
+                vwc_pct = test_data['vwc'].values.astype(float)
+                da_vals = np.array([da_by_vwc.get(float(v), global_da) for v in vwc_pct])
+                total_alpha = torch.tensor(alpha_dry + da_vals, dtype=torch.float32)
+                # Single-antenna monostatic: use mean G_TX, C_TX, RCS
+                def _tarr(site, n, default):
+                    a = _arr(site, n, default)
+                    return torch.tensor(a.mean() if a.ndim > 0 else a, dtype=torch.float32).expand(n)
+                N = len(y_true)
+                gtx_t = _tarr('G_TX', N, 6.0)
+                ctx_t = _tarr('C_TX', N, 3.0)
+                rcs_t = _tarr('RCS_tag', N, -1.0)
+                mu_pred = mu_wet_predictor_direct(
+                    ptx, gtx_t, ctx_t, rcs_t, D, lam,
+                    torch.tensor(beta), torch.tensor(lpol), total_alpha, dep
+                ).numpy()
+                m = bootstrap_metric_cis(y_true, mu_pred, n_boot=2000, seed=42)
+                m.update({"completed": True, "N_test": N,
+                          "units": "dBm_rssi", "eval_mode": "pooled_interpolation",
+                          "inference": "SVI_posterior_mean", "model_type": model_type,
+                          "test_set_note": "wet_test.csv, genuine held-out RSSI evaluation"})
+                return m
+            except Exception as inner_e:
+                logger.info(f"Honest Stage-2 RSSI eval failed ({inner_e}); returning N only.", "TEST_EVAL")
+                return {"completed": False, "N_test": len(test_data),
+                        "error": str(inner_e), "model_type": model_type}
         else:
-            return {
-                "completed": False,
-                "error": f"Unknown model type: {model_type}",
-                "model_type": model_type
-            }
-            
+            return {"completed": False, "error": f"Unknown model type: {model_type}",
+                    "model_type": model_type}
     except Exception as e:
         logger.info(f"Test evaluation failed for {model_type}: {e}", "TEST_EVAL")
-        return {
-            "completed": False,
-            "error": str(e),
-            "model_type": model_type
-        }
-            
-    except Exception as e:
-        logger.info(f"Test evaluation failed for {model_type}: {e}", "TEST_EVAL")
-        return {
-            "completed": False,
-            "error": str(e),
-            "model_type": model_type
-        }
+        return {"completed": False, "error": str(e), "model_type": model_type}
 
 def evaluate_vwc_estimator_on_test(vwc_estimator_path: Path, alpha_wet_test_data: pd.DataFrame,
                                   config: PipelineConfig, logger: PipelineLogger) -> Dict:
-    """REAL VWC estimator evaluation on test data."""
+    """
+    Evaluate VWC estimator on test data.
+
+    Uses the correct log-scale inversion from vwc_estimator.py:
+        s = 10^(alpha_dB / (10*p)) / k,  VWC = phi * s * 100  [in %VWC]
+
+    Propagates the full posterior sample tensors stored in vwc_estimator.pt
+    to produce posterior predictive VWC distributions, then computes bootstrap
+    CIs for MAE, RMSE, R2, PICP, and NLPD.  All VWC metrics are in %VWC.
+    """
     try:
+        from vwc_estimator import predict_vwc_from_alpha_power, predict_vwc_from_alpha_quadratic
+        from metrics_utils import bootstrap_metric_cis
+
         logger.info(f"Evaluating VWC estimator on {len(alpha_wet_test_data)} test samples", "TEST_EVAL")
-        
+
         if not vwc_estimator_path.exists():
-            logger.info("VWC estimator not found, using fallback evaluation", "TEST_EVAL")
-            fallback_result = evaluate_vwc_fallback(alpha_wet_test_data, config, logger)
-            fallback_result["completed"] = True  # FIXED: Ensure completed field exists
-            return fallback_result
-        
-        # Load VWC estimator
+            return {"completed": False,
+                    "error": f"vwc_estimator.pt not found: {vwc_estimator_path}",
+                    "N_test": len(alpha_wet_test_data)}
+
         vwc_payload = torch.load(vwc_estimator_path, map_location='cpu')
         logger.info(f"VWC payload keys: {list(vwc_payload.keys())}", "TEST_EVAL")
-        
-        # Extract parameters from different possible formats
-        k_mean = 0.2  # Default values
-        p_mean = 2.0
-        porosity = config.porosity
-        
-        # Try different parameter extraction methods
-        if 'posterior' in vwc_payload and 'k' in vwc_payload['posterior']:
-            k_data = vwc_payload['posterior']['k']
-            p_data = vwc_payload['posterior']['p']
-            
-            if isinstance(k_data, dict) and 'mean' in k_data:
-                k_mean = float(k_data['mean'])
-            elif torch.is_tensor(k_data):
-                k_mean = float(k_data.mean().cpu())
-            
-            if isinstance(p_data, dict) and 'mean' in p_data:
-                p_mean = float(p_data['mean'])
-            elif torch.is_tensor(p_data):
-                p_mean = float(p_data.mean().cpu())
-                
-        elif 'parameters' in vwc_payload:
-            params = vwc_payload['parameters']
-            k_mean = float(params.get('k', {}).get('mean', k_mean))
-            p_mean = float(params.get('p', {}).get('mean', p_mean))
-            
-        logger.info(f"Using VWC parameters: k={k_mean:.4f}, p={p_mean:.4f}, φ={porosity:.2f}", "TEST_EVAL")
-        
-        # Test data
-        vwc_true = alpha_wet_test_data['vwc'].values
-        if vwc_true.max() > 1.0:
-            vwc_true = vwc_true / 100.0  # Convert % to fraction
-        
-        alpha_wet_true = alpha_wet_test_data['alpha_wet'].values
-        
-        # Predict VWC using inverse model: VWC = φ * (alpha_wet/k)^(1/p)
-        alpha_ratio = np.clip(alpha_wet_true / k_mean, 1e-6, 1.0)
-        vwc_pred = porosity * np.power(alpha_ratio, 1.0 / p_mean)
-        vwc_pred = np.clip(vwc_pred, 0, porosity)
-        
-        # Calculate metrics
-        vwc_rmse = float(np.sqrt(np.mean((vwc_true - vwc_pred)**2)))
-        vwc_mae = float(np.mean(np.abs(vwc_true - vwc_pred)))
-        vwc_r2 = float(max(0, 1 - np.sum((vwc_true - vwc_pred)**2) / np.sum((vwc_true - np.mean(vwc_true))**2)))
-        
-        return {
-            "completed": True,  # FIXED: Ensure this field exists
-            "n_test_samples": len(alpha_wet_test_data),
-            "vwc_rmse": vwc_rmse,
-            "vwc_mae": vwc_mae,
-            "vwc_r2": vwc_r2,
-            "model_parameters": {
-                "k_mean": k_mean,
-                "p_mean": p_mean,
-                "porosity": porosity
-            },
-            "model_type": "vwc_estimator"
-        }
-            
-    except Exception as e:
-        logger.info(f"VWC estimator evaluation failed: {e}", "TEST_EVAL")
-        fallback_result = evaluate_vwc_fallback(alpha_wet_test_data, config, logger)
-        fallback_result["completed"] = True  # FIXED: Even fallback should be marked as completed
-        fallback_result["note"] = f"Fallback used due to error: {e}"
-        return fallback_result
+        model_type  = vwc_payload.get('model_type', 'power')
+        porosity    = float(vwc_payload.get('porosity', config.porosity))
+        posterior   = vwc_payload.get('posterior', {})
 
-def evaluate_vwc_fallback(alpha_wet_test_data: pd.DataFrame, config: PipelineConfig, logger: PipelineLogger) -> Dict:
-    """Fallback VWC evaluation when trained model is not available."""
-    vwc_true = alpha_wet_test_data['vwc'].values / 100.0 if alpha_wet_test_data['vwc'].max() > 1 else alpha_wet_test_data['vwc'].values
-    alpha_wet_true = alpha_wet_test_data['alpha_wet'].values
-    
-    # Use literature-based estimates
-    k_est, p_est = 0.12, 1.8  # Reasonable literature values
+        # VWC true values in %VWC
+        vwc_true_pct = alpha_wet_test_data['vwc'].values.astype(float)
+        if vwc_true_pct.max() <= 1.0:
+            vwc_true_pct = vwc_true_pct * 100.0
+
+        alpha_obs = alpha_wet_test_data['alpha_wet'].values.astype(float)
+
+        def _to_tensor(v):
+            if torch.is_tensor(v): return v.detach().cpu().float().reshape(-1)
+            return torch.tensor(np.asarray(v, dtype=np.float32)).reshape(-1)
+
+        results = {}
+
+        # SVI posterior (samples stored as tensors in 'posterior')
+        if model_type == 'power' and 'k' in posterior and 'p' in posterior:
+            k_s = _to_tensor(posterior['k'])
+            p_s = _to_tensor(posterior['p'])
+            logger.info(f"SVI posterior: k={float(k_s.mean()):.4f}+-{float(k_s.std()):.4f}, "
+                        f"p={float(p_s.mean()):.4f}+-{float(p_s.std()):.4f}, phi={porosity}", "TEST_EVAL")
+            # [n_samples, N_test] in fraction; multiply by 100 for %VWC
+            vwc_pred_samps = predict_vwc_from_alpha_power(alpha_obs, k_s, p_s, porosity) * 100.0
+            vwc_pred_mean  = vwc_pred_samps.mean(dim=0).numpy()
+            m = bootstrap_metric_cis(vwc_true_pct, vwc_pred_mean,
+                                     vwc_pred_samps.numpy(), n_boot=2000, seed=42)
+            m.update({"inference": "SVI", "vwc_units": "pct_vwc",
+                      "inversion": "s=10^(alpha/(10p))/k, VWC=phi*s*100",
+                      "eval_mode": "pooled_interpolation",
+                      "test_set_note": "alpha_wet from Stage-2 posterior mean at matching VWC level"})
+            results['svi'] = m
+
+        # MCMC posterior (if present)
+        mcmc_path = vwc_estimator_path.parent / f"mcmc_posterior_vwc_{model_type}.pt"
+        if mcmc_path.exists():
+            try:
+                mp = torch.load(mcmc_path, map_location='cpu')
+                samps = mp.get('samples', {})
+                if model_type == 'power' and 'k' in samps and 'p' in samps:
+                    k_m = _to_tensor(samps['k']); p_m = _to_tensor(samps['p'])
+                    vwc_pred_samps_m = predict_vwc_from_alpha_power(alpha_obs, k_m, p_m, porosity) * 100.0
+                    m_mc = bootstrap_metric_cis(vwc_true_pct, vwc_pred_samps_m.mean(dim=0).numpy(),
+                                               vwc_pred_samps_m.numpy(), n_boot=2000, seed=42)
+                    m_mc.update({"inference": "MCMC", "vwc_units": "pct_vwc",
+                                 "inversion": "s=10^(alpha/(10p))/k, VWC=phi*s*100",
+                                 "eval_mode": "pooled_interpolation"})
+                    results['mcmc'] = m_mc
+            except Exception as me:
+                logger.info(f"MCMC VWC test skipped: {me}", "TEST_EVAL")
+
+        primary = results.get('svi', results.get('mcmc', {}))
+        return {
+            "completed":    True,
+            "N_test":       len(vwc_true_pct),
+            "n_test_samples": len(vwc_true_pct),
+            "vwc_mae":      primary.get('mae'),
+            "vwc_rmse":     primary.get('rmse'),
+            "vwc_r2":       primary.get('r2'),
+            "vwc_units":    "pct_vwc",
+            "model_parameters": vwc_payload.get('parameters', {}),
+            "model_type":   model_type,
+            "detailed_metrics": results,
+        }
+
+    except Exception as e:
+        import traceback as _tb
+        logger.info(f"VWC estimator evaluation failed: {e}\n{_tb.format_exc()}", "TEST_EVAL")
+        return {"completed": False, "error": str(e), "N_test": len(alpha_wet_test_data)}
+
+
+def evaluate_vwc_fallback(alpha_wet_test_data: pd.DataFrame, config: PipelineConfig,
+                          logger: PipelineLogger) -> Dict:
+    """Fallback when vwc_estimator.pt is missing. Uses correct log-scale inversion."""
+    from vwc_estimator import predict_vwc_from_alpha_power
+    k_lit = torch.tensor([0.12]); p_lit = torch.tensor([1.8])
     porosity = config.porosity
-    
-    vwc_pred = porosity * np.power(np.clip(alpha_wet_true / k_est, 1e-6, 1.0), 1.0 / p_est)
-    vwc_pred = np.clip(vwc_pred, 0, porosity)
-    
-    vwc_rmse = np.sqrt(np.mean((vwc_true - vwc_pred)**2))
-    vwc_mae = np.mean(np.abs(vwc_true - vwc_pred))
-    vwc_r2 = max(0, 1 - np.sum((vwc_true - vwc_pred)**2) / np.sum((vwc_true - np.mean(vwc_true))**2))
-    
+    alpha_obs = alpha_wet_test_data['alpha_wet'].values.astype(float)
+    vwc_true_pct = alpha_wet_test_data['vwc'].values.astype(float)
+    if vwc_true_pct.max() <= 1.0:
+        vwc_true_pct = vwc_true_pct * 100.0
+    vwc_pred_pct = predict_vwc_from_alpha_power(alpha_obs, k_lit, p_lit, porosity).squeeze().numpy() * 100.0
+    residuals = vwc_true_pct - vwc_pred_pct
+    ss_tot = np.sum((vwc_true_pct - np.mean(vwc_true_pct))**2)
     return {
-        "completed": True,  # FIXED: Add completed field
-        "n_test_samples": len(vwc_true),
-        "vwc_rmse": float(vwc_rmse),
-        "vwc_mae": float(vwc_mae),
-        "vwc_r2": float(vwc_r2),
-        "model_parameters": {"k_mean": k_est, "p_mean": p_est, "porosity": porosity},
+        "completed": True, "N_test": len(vwc_true_pct),
+        "n_test_samples": len(vwc_true_pct),
+        "vwc_mae":  float(np.mean(np.abs(residuals))),
+        "vwc_rmse": float(np.sqrt(np.mean(residuals**2))),
+        "vwc_r2":   float(1 - np.sum(residuals**2) / ss_tot) if ss_tot > 0 else float('nan'),
+        "vwc_units": "pct_vwc",
+        "model_parameters": {"k_lit": 0.12, "p_lit": 1.8, "porosity": porosity},
         "model_type": "vwc_estimator_fallback",
-        "note": "Fallback evaluation using literature estimates"
+        "note": "Literature-parameter fallback; vwc_estimator.pt was absent",
     }
 
 # Continue with the rest of the main() function and final error handling
@@ -1553,18 +1604,90 @@ def main():
         regular_results = None
         differential_results = None
         
-        # Regular model pipeline
-        if not config.skip_regular:
+        # Regular model pipeline (skip when eval_mode==lovo)
+        run_regular = not config.skip_regular and config.eval_mode != "lovo"
+        if run_regular:
             regular_results = run_regular_pipeline(config, logger)
         else:
             logger.info("Skipping regular model pipeline", "MAIN")
-        
-        # Differential model pipeline
-        if not config.skip_differential:
+
+        # Differential model pipeline (skip when eval_mode==lovo)
+        run_differential = not config.skip_differential and config.eval_mode != "lovo"
+        if run_differential:
             differential_results = run_differential_pipeline(config, logger)
         else:
             logger.info("Skipping differential model pipeline", "MAIN")
         
+        # LOVO evaluation
+        if config.eval_mode in ("lovo", "both"):
+            logger.start_stage("LOVO_EVALUATION")
+
+            # Ensure Stage-1 posterior exists (run it if needed)
+            stage1_path = config.baseline_dir / "posterior_stage1_dry.pt"
+            if not stage1_path.exists():
+                logger.info("Stage-1 posterior not found; running baseline regression for LOVO...", "LOVO")
+                cmd = [
+                    sys.executable, "baseline_regression.py",
+                    "--csv",             str(config.data_dir / "baseline_train.csv"),
+                    "--out_dir",         str(config.baseline_dir),
+                    "--steps",           str(config.baseline_steps),
+                    "--lr",              str(config.lr),
+                    "--training_scheme", "three_phase",
+                    "--seed",            str(config.seed),
+                    "--force_monostatic",
+                    "--keep_only_ant",   "2",
+                    "--replica_M",       str(config.replica_M_baseline),
+                    "--rssi_resolution_db", "1.0",
+                    "--posterior_samples", "6000",
+                    "--ppc_samples",     "1200",
+                    "--skip_mcmc",
+                ]
+                run_command(cmd, logger, "LOVO_STAGE1")
+                if not stage1_path.exists():
+                    raise FileNotFoundError(
+                        f"Stage-1 posterior still not found at {stage1_path}. "
+                        "Check baseline_regression.py output."
+                    )
+
+            # Build full wet DataFrame (train + test combined for LOVO partitioning)
+            wet_train_path = config.data_dir / "wet_train.csv"
+            wet_test_path  = config.data_dir / "wet_test.csv"
+            if not wet_train_path.exists():
+                raise FileNotFoundError(
+                    f"wet_train.csv not found at {wet_train_path}. "
+                    "Run preprocessing first (omit --skip_preprocessing)."
+                )
+            wet_df = pd.read_csv(wet_train_path)
+            if wet_test_path.exists():
+                wet_df = pd.concat([wet_df, pd.read_csv(wet_test_path)], ignore_index=True)
+            logger.info(f"LOVO wet dataset: {len(wet_df)} rows", "LOVO")
+
+            stage1_payload = torch.load(stage1_path, map_location="cpu")
+            logger.info(
+                "NOTE: LOVO reuses the existing Stage-1 posterior. "
+                "Ensure it was generated AFTER the path-loss fix (loss_freq = 40*log10(4pi/lam), "
+                "no beta). Re-run with --eval_mode both or run baseline_regression.py separately "
+                "if the posterior predates that fix.",
+                "LOVO"
+            )
+
+            from lovo_evaluation import run_lovo_sweep
+            run_lovo_sweep(
+                wet_df,
+                stage1_payload,
+                porosity=config.porosity,
+                total_steps_s2=config.full_steps,
+                lr=config.lr,
+                total_steps_s3=config.vwc_steps,
+                seed=config.seed,
+                n_samples=2000,
+                replica_M=config.replica_M_full,
+                rssi_resolution_db=1.0,
+                out_dir=config.out_dir / "lovo_evaluation",
+                verbose=config.verbose,
+            )
+            logger.end_stage("LOVO_EVALUATION")
+
         # Generate comprehensive summary
         summary = generate_pipeline_summary(config, logger)
         

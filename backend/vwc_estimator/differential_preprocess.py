@@ -344,8 +344,9 @@ def prepare_differential_dry_data():
     print("[INFO] Loading dry soil distance dataset...")
     
     # Load dry soil data
+    _data_root = Path(__file__).parent.parent.parent / "data"
     raw_dry_df = dm.load_measurements(
-        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/02-Distance-Soil", 
+        str(_data_root / "02-Distance-Soil"),
         False
     )
 
@@ -468,16 +469,13 @@ def prepare_differential_wet_data():
     print("[INFO] Loading VWC datasets...")
     
     # Load VWC datasets
-    raw_df4 = dm.load_measurements(
-        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/03-VWC-04", False)
-    raw_df8 = dm.load_measurements(
-        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/04-VWC-08", False)
-    raw_df12 = dm.load_measurements(
-        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/05-VWC-12", False)
-    raw_df16 = dm.load_measurements(
-        r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/06-VWC-16", False)
-    raw_df20 = dm.load_measurements(r"/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/data/07-VWC-20", False)
-    
+    _data_root = Path(__file__).parent.parent.parent / "data"
+    raw_df4  = dm.load_measurements(str(_data_root / "03-VWC-04"), False)
+    raw_df8  = dm.load_measurements(str(_data_root / "04-VWC-08"), False)
+    raw_df12 = dm.load_measurements(str(_data_root / "05-VWC-12"), False)
+    raw_df16 = dm.load_measurements(str(_data_root / "06-VWC-16"), False)
+    raw_df20 = dm.load_measurements(str(_data_root / "07-VWC-20"), False)
+
     # Combine all VWC data
     raw_wet_df = pd.concat([raw_df4, raw_df8, raw_df12, raw_df16, raw_df20], ignore_index=True)
 

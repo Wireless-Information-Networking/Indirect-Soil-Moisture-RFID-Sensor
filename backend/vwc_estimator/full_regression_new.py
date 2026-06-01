@@ -147,23 +147,48 @@ def load_stage1_posterior(path, verbose=True):
     if verbose: print(f'[INFO] Loaded Stage-1 posterior: {p}')
     return payload
 
+# ------------------------------------------------------- STAGE-1 PRIOR INFLATION ---------------------------------------------------- #
+def _inflate_stage1_priors(stage1_payload: dict, prior_inflation: float) -> dict:
+    """
+    Return a (shallow) copy of stage1_payload with every posterior SD multiplied
+    by prior_inflation.  Means are untouched.  prior_inflation=1.0 is a no-op
+    and returns the original dict directly (no copy).
+    """
+    if prior_inflation == 1.0:
+        return stage1_payload
+    import copy
+    inflated = copy.copy(stage1_payload)
+    if "posterior" in inflated:
+        inflated["posterior"] = {}
+        for site, data in stage1_payload["posterior"].items():
+            if isinstance(data, dict) and "sd" in data:
+                entry = dict(data)
+                sd = entry["sd"]
+                entry["sd"] = (sd * prior_inflation
+                               if torch.is_tensor(sd)
+                               else torch.tensor(sd, dtype=torch.float32) * prior_inflation)
+                inflated["posterior"][site] = entry
+            else:
+                inflated["posterior"][site] = data
+    return inflated
+
 # ------------------------------------------------------- SEQUENTIAL-PRIOR HELPERS -------------------------------------------------- #
-def _sample_seq_normal(name, loc_fallback, sd_fallback, stage1):
+def _sample_seq_normal(name, loc_fallback, sd_fallback, stage1, prior_inflation=1.0):
     st = _extract_site_stats(stage1, name)
     if st is None: loc, sd = loc_fallback, sd_fallback
     else: loc, sd = st
-    return pyro.sample(name, dist.Normal(loc, sd.clamp_min(1e-6)))
+    return pyro.sample(name, dist.Normal(loc, (sd * prior_inflation).clamp_min(1e-6)))
 
-def _sample_seq_halfnormal(name, scale_fallback, stage1):
+def _sample_seq_halfnormal(name, scale_fallback, stage1, prior_inflation=1.0):
     st = _extract_site_stats(stage1, name)
     if st is None:
         sc = scale_fallback
     else:
         mean, sd = st
         sc = torch.maximum(mean.abs(), sd).clamp_min(1e-6)
-    return pyro.sample(name, dist.HalfNormal(sc))
+    return pyro.sample(name, dist.HalfNormal(sc * prior_inflation))
 
-def _expand_stats_or_fallback(site, n, loc_fb, sd_fb, stage1):
+def _expand_stats_or_fallback(site, n, loc_fb, sd_fb, stage1, prior_inflation=1.0):
     st = _extract_site_stats(stage1, site)
     if st is None:
         return torch.full((n,), float(loc_fb)), torch.full((n,), float(sd_fb))
@@ -173,7 +198,7 @@ def _expand_stats_or_fallback(site, n, loc_fb, sd_fb, stage1):
     loc_out = torch.full((n,), float(loc_fb)); sd_out = torch.full((n,), float(sd_fb))
     m = min(n, loc.numel())
     loc_out[:m]=loc[:m]; sd_out[:m]=sd[:m]
-    return loc_out, sd_out.clamp_min(1e-6)
+    return loc_out, (sd_out * prior_inflation).clamp_min(1e-6)
 
 # ---------------------------------------------------------- DIRECT DELTA-ALPHA MODEL ----------------------------------------------- #
 def mu_wet_predictor_direct(ptx_dbm, gtx_db, cl_db, rcs_db, D, lam, beta, lpol, total_alpha, depth):
@@ -408,7 +433,8 @@ def _build_held_out_model_closure(tensors, *, stage1_payload, tie_rx_to_tx=True,
 
 def fit_stage2_held_out(df_held_out, mapping, *, stage1_payload, total_steps=6000, lr=5e-3,
                          seed=0, rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB,
-                         replica_M=1, verbose=True, held_out_prior_scale=0.20):
+                         replica_M=1, verbose=True, held_out_prior_scale=0.20,
+                         svi_guide='mean_field'):
     """SVI inference on a held-out VWC level using the label-free pooled model."""
     pyro.set_rng_seed(seed)
     pyro.clear_param_store()
@@ -427,7 +453,11 @@ def fit_stage2_held_out(df_held_out, mapping, *, stage1_payload, total_steps=600
         replica_M=replica_M,
         held_out_prior_scale=held_out_prior_scale,
     )
-    guide = AutoNormal(model_closure)
+    if svi_guide == 'full_rank':
+        from pyro.infer.autoguide import AutoMultivariateNormal
+        guide = AutoMultivariateNormal(model_closure)
+    else:
+        guide = AutoNormal(model_closure)
     schedule = default_training_scheme(total_steps)
     lr_mults = [2.0, 1.0, 0.4]
     losses = []
@@ -451,10 +481,11 @@ def default_training_scheme(total_steps=6000):
     return [{'name':'warmup','steps':s1,'lr':1e-2},{'name':'main_fit','steps':s2,'lr':5e-3},{'name':'fine_tune','steps':s3,'lr':2e-3}]
 
 def fit_stage2_direct_delta_alpha(df, *, stage1_payload, total_steps=6000, lr=5e-3, seed=0,
-                                 tie_rx_to_tx=True, learn_rssi_offset=False, force_monostatic=False, 
-                                 keep_only_ant=None, require_tx_eq_rx=False, clear_params=True, 
-                                 rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1, 
-                                 training_scheme='three_phase', verbose=True):
+                                 tie_rx_to_tx=True, learn_rssi_offset=False, force_monostatic=False,
+                                 keep_only_ant=None, require_tx_eq_rx=False, clear_params=True,
+                                 rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1,
+                                 training_scheme='three_phase', svi_guide='mean_field',
+                                 prior_inflation=1.0, verbose=True):
     """Fit Stage 2 model with direct delta_alpha estimation."""
     
     # Start timing
@@ -468,15 +499,22 @@ def fit_stage2_direct_delta_alpha(df, *, stage1_payload, total_steps=6000, lr=5e
     tx_map, rx_map, tag_map = s1map.get('tx'), s1map.get('rx'), s1map.get('tag')
     y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T, meta = make_tensors_wet(df_use, tx_map, rx_map, tag_map, force_monostatic)
     tensors = (y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T)
-    
+
+    # Apply prior inflation (multiplies Stage-1 posterior SDs; means unchanged)
+    stage1_inflated = _inflate_stage1_priors(stage1_payload, prior_inflation)
+
     # Use direct delta_alpha model
     model_closure = _build_stage2_model_closure_direct(
-        tensors, stage1_payload=stage1_payload, tie_rx_to_tx=tie_rx_to_tx,
-        learn_rssi_offset=learn_rssi_offset, rssi_resolution_db=rssi_resolution_db, 
+        tensors, stage1_payload=stage1_inflated, tie_rx_to_tx=tie_rx_to_tx,
+        learn_rssi_offset=learn_rssi_offset, rssi_resolution_db=rssi_resolution_db,
         replica_M=replica_M
     )
-    
-    guide = AutoNormal(model_closure)
+
+    if svi_guide == 'full_rank':
+        from pyro.infer.autoguide import AutoMultivariateNormal
+        guide = AutoMultivariateNormal(model_closure)
+    else:
+        guide = AutoNormal(model_closure)
     optimizer = ClippedAdam({'lr': lr, 'clip_norm': 5.0, 'weight_decay': 1e-4})
     if training_scheme=='single': 
         schedule=[{'name':'single','steps':int(total_steps),'lr':float(lr)}]
@@ -505,7 +543,9 @@ def fit_stage2_direct_delta_alpha(df, *, stage1_payload, total_steps=6000, lr=5e
                    TXA=meta['TXA'], RXA=meta['RXA'], T=meta['T'], monostatic=meta['monostatic'], keep_only_ant=keep_only_ant,
                    require_tx_eq_rx=require_tx_eq_rx, force_monostatic=force_monostatic, rssi_resolution_db=float(rssi_resolution_db),
                    replica_M=int(replica_M), model='stage2_direct_delta_alpha_estimation',
-                   learn_rssi_offset=bool(learn_rssi_offset), tie_rx_to_tx=bool(tie_rx_to_tx), training_scheme=training_scheme)
+                   learn_rssi_offset=bool(learn_rssi_offset), tie_rx_to_tx=bool(tie_rx_to_tx),
+                   training_scheme=training_scheme, svi_guide=svi_guide,
+                   prior_inflation=float(prior_inflation))
     
     train_info = dict(losses=all_losses, schedule=schedule, phase_ranges=phase_ranges, total_steps=len(all_losses), 
                      final_loss=(all_losses[-1] if all_losses else None),
@@ -519,72 +559,54 @@ def fit_stage2_direct_delta_alpha(df, *, stage1_payload, total_steps=6000, lr=5e
 
 # ------------------------------ MCMC TRAINING ------------------------------ #
 def fit_mcmc_alternative(df: pd.DataFrame, model_stage, tensors, model_closure, *,
-                        num_samples=2000, num_warmup=1000, num_chains=2, 
+                        num_samples=2000, num_warmup=1000, num_chains=4,
                         max_tree_depth=10, seed=0, verbose=True, stage_name="stage2"):
     """
-    MCMC training using the SAME model closure as SVI (single-chain to avoid pickling).
+    Sequential multi-chain MCMC via mcmc_utils.run_mcmc_sequential.
+    Returns (pooled_samples, timing_info) — NOT an mcmc object.
     """
-    if verbose:
-        print(f"\n[MCMC-{stage_name.upper()}] Starting MCMC inference...")
-        print(f"    Samples per chain: {num_samples}")
-        print(f"    Warmup samples: {num_warmup}") 
-        print(f"    Note: Using single chain to avoid multiprocessing issues")
-    
-    pyro.set_rng_seed(seed)
-    pyro.clear_param_store()
-    
-    start_time = time.time()
-    
-    # Force single chain and increase samples to compensate
-    effective_samples = num_samples * num_chains
-    
-    nuts_kernel = NUTS(model_closure,  # Use SAME model as SVI
-                      max_tree_depth=max_tree_depth,
-                      jit_compile=False,  # Disable to avoid issues
-                      ignore_jit_warnings=True)
-    
-    mcmc = MCMC(nuts_kernel,
-               num_samples=effective_samples,
-               warmup_steps=num_warmup, 
-               num_chains=1,  # Single chain
-               mp_context=None)
-    
-    warmup_start = time.time()
-    if verbose:
-        print(f"[MCMC-{stage_name.upper()}] Running MCMC sampling...")
-    
-    mcmc.run()  # No arguments - let model_closure handle data
-    
-    end_time = time.time()
-    samples = mcmc.get_samples()
-    
-    timing_info = {
-        "total_time": end_time - start_time,
-        "setup_time": warmup_start - start_time,
-        "sampling_time": end_time - warmup_start,
-        "samples_per_second": effective_samples / (end_time - warmup_start),
-        "num_samples": num_samples,
-        "num_chains": num_chains,
-        "effective_chains": 1,
-        "effective_samples": effective_samples,
-        "num_warmup": num_warmup
-    }
-    
-    if verbose:
-        print(f"[MCMC-{stage_name.upper()}] Completed!")
-        print(f"    Total time: {timing_info['total_time']:.1f}s")
-        print(f"    Effective samples: {timing_info['effective_samples']}")
-    
-    return mcmc, samples, timing_info
+    from mcmc_utils import run_mcmc_sequential, compute_chain_diagnostics, pool_samples
 
-def mcmc_posterior_predictive_fixed(mcmc, tensors, stage1_payload, *, 
+    t0 = time.time()
+    stacked, chain_meta = run_mcmc_sequential(
+        model_closure,
+        num_chains=num_chains,
+        num_samples=num_samples,
+        num_warmup=num_warmup,
+        max_tree_depth=max_tree_depth,
+        base_seed=seed,
+        verbose=verbose,
+        stage_name=stage_name,
+    )
+    diagnostics = compute_chain_diagnostics(stacked, chain_meta)
+    pooled      = pool_samples(stacked)
+
+    timing_info = {
+        "total_time":        time.time() - t0,
+        "num_samples":       num_samples,
+        "num_chains":        num_chains,
+        "num_warmup":        num_warmup,
+        "effective_samples": num_samples * num_chains,
+        "chain_meta":        chain_meta,
+        "mcmc_diagnostics":  diagnostics,
+    }
+    if verbose:
+        print(
+            f"[MCMC-{stage_name.upper()}] All chains done  "
+            f"total={timing_info['total_time']:.1f}s  "
+            f"pooled_samples={num_samples * num_chains}"
+        )
+    return pooled, timing_info
+
+def mcmc_posterior_predictive_fixed(mcmc_or_samples, tensors, stage1_payload, *,
                                    tie_rx_to_tx=True, learn_rssi_offset=False,
                                    rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1,
                                    ns_subsample=500, stage="stage2"):
     """
     Fixed MCMC posterior predictive that actually uses your physical model.
+    Accepts either a Pyro MCMC object or a pooled samples dict.
     """
-    samples = mcmc.get_samples()
+    samples = mcmc_or_samples if isinstance(mcmc_or_samples, dict) else mcmc_or_samples.get_samples()
     
     # Subsample posterior samples
     total_samples = len(list(samples.values())[0])
@@ -1446,6 +1468,11 @@ def _parse_args():
     p.add_argument("--mcmc_warmup", type=int, default=1000, help="Number of MCMC warmup samples.")
     p.add_argument("--mcmc_chains", type=int, default=2, help="Number of MCMC chains.")
     p.add_argument("--mcmc_tree_depth", type=int, default=10, help="Maximum tree depth for NUTS sampler.")
+    p.add_argument("--svi_guide", type=str, default="mean_field",
+                   choices=["mean_field", "full_rank"],
+                   help="SVI guide: mean_field=AutoNormal, full_rank=AutoMultivariateNormal.")
+    p.add_argument("--prior_inflation", type=float, default=1.0,
+                   help="Multiply Stage-1 posterior SDs by this factor before using as Stage-2 priors (B2 sensitivity).")
     args = p.parse_args()
     if args.csv is None and args.data_dir is None: 
         p.error('You must provide either --csv or --data_dir for wet calibration data.')
@@ -1491,7 +1518,8 @@ def main():
         tie_rx_to_tx=True, learn_rssi_offset=args.learn_rssi_offset, 
         force_monostatic=args.force_monostatic, keep_only_ant=args.keep_only_ant, 
         require_tx_eq_rx=args.require_tx_eq_rx, rssi_resolution_db=args.rssi_resolution_db,
-        replica_M=args.replica_M, training_scheme=args.training_scheme, verbose=verbose
+        replica_M=args.replica_M, training_scheme=args.training_scheme,
+        svi_guide=args.svi_guide, prior_inflation=args.prior_inflation, verbose=verbose
     )
     
     model_closure = _build_stage2_model_closure_direct(
@@ -1544,19 +1572,19 @@ def main():
     # ------------------------------ MCMC TRAINING ------------------------------ #
     mcmc_results = None
     if not args.skip_mcmc:
-        mcmc, mcmc_samples, mcmc_timing = fit_mcmc_alternative(
+        mcmc_samples, mcmc_timing = fit_mcmc_alternative(
             df, "stage2", tensors, model_closure,
             num_samples=args.mcmc_samples,
-            num_warmup=args.mcmc_warmup, 
+            num_warmup=args.mcmc_warmup,
             num_chains=args.mcmc_chains,
             seed=args.seed,
             verbose=verbose,
-            stage_name="stage2_direct"
+            stage_name="stage2_direct",
         )
-        
+
         # MCMC posterior predictive
         mcmc_predictions, mcmc_posterior_samples = mcmc_posterior_predictive_fixed(
-            mcmc, tensors, stage1_payload,
+            mcmc_samples, tensors, stage1_payload,
             tie_rx_to_tx=True, learn_rssi_offset=args.learn_rssi_offset,
             rssi_resolution_db=args.rssi_resolution_db, replica_M=args.replica_M,
             ns_subsample=args.ppc_samples, stage="stage2_direct"

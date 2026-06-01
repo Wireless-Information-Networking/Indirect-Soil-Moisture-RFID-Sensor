@@ -614,6 +614,7 @@ def fit_stage1_dry(df: pd.DataFrame,
                    rssi_resolution_db: float = DEFAULT_RSSI_RESOLUTION_DB,
                    replica_M: int = 1,
                    training_scheme: str = "three_phase",
+                   svi_guide: str = "mean_field",
                    verbose: bool = True):
     """
     Train Stage-1 dry-soil model with SVI and return:
@@ -644,7 +645,11 @@ def fit_stage1_dry(df: pd.DataFrame,
         replica_M=replica_M,
     )
 
-    guide = AutoNormal(model_closure)
+    if svi_guide == "full_rank":
+        from pyro.infer.autoguide import AutoMultivariateNormal
+        guide = AutoMultivariateNormal(model_closure)
+    else:
+        guide = AutoNormal(model_closure)
 
     # Training schedule
     if training_scheme == "single":
@@ -712,6 +717,7 @@ def fit_stage1_dry(df: pd.DataFrame,
         learn_rssi_offset=bool(learn_rssi_offset),
         tie_rx_to_tx=bool(tie_rx_to_tx),
         training_scheme=training_scheme,
+        svi_guide=svi_guide,
     )
 
     train_info = dict(
@@ -733,94 +739,65 @@ def fit_stage1_dry(df: pd.DataFrame,
 
 
 def fit_mcmc_alternative(df: pd.DataFrame, model_stage, tensors, model_closure, *,
-                        num_samples=2000, num_warmup=1000, num_chains=2, 
+                        num_samples=2000, num_warmup=1000, num_chains=4,
                         max_tree_depth=10, seed=0, verbose=True, stage_name="stage1"):
     """
-    Alternative MCMC training using NUTS sampler.
-    
-    Args:
-        df: Input dataframe
-        model_stage: Either 'stage1' or 'stage2' 
-        tensors: Tensor data from make_tensors functions
-        model_closure: Model closure function
-        num_samples: Number of MCMC samples per chain
-        num_warmup: Number of warmup samples 
-        num_chains: Number of parallel chains
-        max_tree_depth: Maximum tree depth for NUTS
-        seed: Random seed
-        verbose: Print progress
-        stage_name: Name for logging
-        
-    Returns:
-        mcmc: Trained MCMC object
-        samples: Posterior samples dict
-        timing_info: Training timing information
+    Sequential multi-chain MCMC using mcmc_utils.run_mcmc_sequential.
+
+    Runs num_chains independent chains in a Python loop (distinct seeds) to
+    avoid Pyro's multiprocessing/pickling issues on Windows.
+
+    Returns
+    -------
+    pooled_samples : dict  {site: [n_chains*n_samples, *shape]}  (flat, for PPC)
+    timing_info    : dict  includes chain_meta and mcmc_diagnostics
     """
-    if verbose:
-        print(f"\n[MCMC-{stage_name.upper()}] Starting MCMC inference...")
-        print(f"    Samples per chain: {num_samples}")
-        print(f"    Warmup samples: {num_warmup}") 
-        print(f"    Note: Using single chain to avoid multiprocessing issues on Windows")
-    
-    pyro.set_rng_seed(seed)
-    pyro.clear_param_store()
-    
-    start_time = time.time()
-    
-    # Force single chain and increase samples to compensate
-    effective_samples = num_samples * num_chains
-    
-    nuts_kernel = NUTS(model_closure, 
-                      max_tree_depth=max_tree_depth,
-                      jit_compile=False,  # Disable to avoid issues
-                      ignore_jit_warnings=True)
-    
-    mcmc = MCMC(nuts_kernel,
-               num_samples=effective_samples,  # Multiply samples to compensate
-               warmup_steps=num_warmup, 
-               num_chains=1,  # Force single chain
-               mp_context=None)  # Disable multiprocessing
-    
-    warmup_start = time.time()
-    if verbose:
-        print(f"[MCMC-{stage_name.upper()}] Running MCMC sampling...")
-    
-    mcmc.run()  # No arguments - let model_closure handle data
-    
-    end_time = time.time()
-    
-    # Extract samples
-    samples = mcmc.get_samples()
-    
-    # Timing information
+    from mcmc_utils import run_mcmc_sequential, compute_chain_diagnostics, pool_samples
+
+    t0 = time.time()
+    stacked, chain_meta = run_mcmc_sequential(
+        model_closure,
+        num_chains=num_chains,
+        num_samples=num_samples,
+        num_warmup=num_warmup,
+        max_tree_depth=max_tree_depth,
+        base_seed=seed,
+        verbose=verbose,
+        stage_name=stage_name,
+    )
+
+    diagnostics = compute_chain_diagnostics(stacked, chain_meta)
+    pooled      = pool_samples(stacked)
+
     timing_info = {
-        "total_time": end_time - start_time,
-        "setup_time": warmup_start - start_time,
-        "sampling_time": end_time - warmup_start,
-        "samples_per_second": effective_samples / (end_time - warmup_start),
-        "num_samples": num_samples,
-        "num_chains": num_chains,
-        "effective_chains": 1,  # Actual chains used
-        "effective_samples": effective_samples,
-        "num_warmup": num_warmup
+        "total_time":    time.time() - t0,
+        "num_samples":   num_samples,
+        "num_chains":    num_chains,
+        "num_warmup":    num_warmup,
+        "effective_samples": num_samples * num_chains,
+        "chain_meta":    chain_meta,
+        "mcmc_diagnostics": diagnostics,
     }
-    
+
     if verbose:
-        print(f"[MCMC-{stage_name.upper()}] Completed!")
-        print(f"    Total time: {timing_info['total_time']:.1f}s")
-        print(f"    Effective samples: {timing_info['effective_samples']}")
-    
-    return mcmc, samples, timing_info
+        print(
+            f"[MCMC-{stage_name.upper()}] All chains done. "
+            f"Total time: {timing_info['total_time']:.1f}s | "
+            f"Pooled samples: {num_samples * num_chains}"
+        )
+
+    return pooled, timing_info
 
 
-def mcmc_posterior_predictive_fixed(mcmc, tensors, *, 
+def mcmc_posterior_predictive_fixed(mcmc_or_samples, tensors, *,
                                    tie_rx_to_tx=True, learn_rssi_offset=False,
                                    rssi_resolution_db=DEFAULT_RSSI_RESOLUTION_DB, replica_M=1,
                                    ns_subsample=500, stage="stage1"):
     """
     Fixed MCMC posterior predictive that uses the SAME physics model as SVI.
+    Accepts either a Pyro MCMC object or a pooled samples dict.
     """
-    samples = mcmc.get_samples()
+    samples = mcmc_or_samples if isinstance(mcmc_or_samples, dict) else mcmc_or_samples.get_samples()
     
     # Subsample if needed
     total_samples = len(list(samples.values())[0])
@@ -1814,6 +1791,9 @@ def _parse_args():
                 help="Number of MCMC chains.")
     p.add_argument("--mcmc_tree_depth", type=int, default=10,
                 help="Maximum tree depth for NUTS sampler.")
+    p.add_argument("--svi_guide", type=str, default="mean_field",
+                choices=["mean_field", "full_rank"],
+                help="SVI guide family: mean_field=AutoNormal, full_rank=AutoMultivariateNormal.")
 
     args = p.parse_args()
     if args.csv is None and args.data_dir is None:
@@ -1873,6 +1853,7 @@ def main():
         rssi_resolution_db=args.rssi_resolution_db,
         replica_M=args.replica_M,
         training_scheme=args.training_scheme,
+        svi_guide=args.svi_guide,
         verbose=verbose,
     )
 
@@ -1969,26 +1950,25 @@ def main():
 
     # MCMC Alternative Training
     # ------------------------------ #
-    if not args.skip_mcmc:  # Add this CLI flag
-        mcmc, mcmc_samples, mcmc_timing = fit_mcmc_alternative(
+    if not args.skip_mcmc:
+        mcmc_samples, mcmc_timing = fit_mcmc_alternative(
             df, "stage1", tensors, model_closure,
             num_samples=args.mcmc_samples,
-            num_warmup=args.mcmc_warmup, 
+            num_warmup=args.mcmc_warmup,
             num_chains=args.mcmc_chains,
             seed=args.seed,
             verbose=verbose,
-            stage_name="stage1"
+            stage_name="stage1",
         )
-        
-        # FIXED: Use the corrected MCMC posterior predictive
+
         mcmc_predictions, mcmc_posterior_samples = mcmc_posterior_predictive_fixed(
-            mcmc, tensors, 
-            tie_rx_to_tx=True,  # Same as SVI
-            learn_rssi_offset=args.learn_rssi_offset,  # Same as SVI
-            rssi_resolution_db=args.rssi_resolution_db,  # Same as SVI
-            replica_M=args.replica_M,  # Same as SVI
-            ns_subsample=args.ppc_samples, 
-            stage="stage1"
+            mcmc_samples, tensors,
+            tie_rx_to_tx=True,
+            learn_rssi_offset=args.learn_rssi_offset,
+            rssi_resolution_db=args.rssi_resolution_db,
+            replica_M=args.replica_M,
+            ns_subsample=args.ppc_samples,
+            stage="stage1",
         )
         
         # Extract MCMC predictive results

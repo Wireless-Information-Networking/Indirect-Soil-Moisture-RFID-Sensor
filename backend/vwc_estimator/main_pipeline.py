@@ -48,6 +48,9 @@ class PipelineConfig:
         self.skip_baseline = args.skip_baseline
         self.skip_full_regression = args.skip_full_regression
         self.skip_regular = args.skip_regular or getattr(args, "differential_only", False)
+        self.svi_guide       = args.svi_guide
+        self.prior_inflation = args.prior_inflation
+        self.three_way_split = args.three_way_split
         self.skip_differential = args.skip_differential
         self.skip_mcmc = args.skip_mcmc
         self.verbose = not args.quiet
@@ -759,19 +762,24 @@ def preprocess_data(config: PipelineConfig, logger: PipelineLogger):
     # 1. Baseline preprocessing with splitting
     logger.info("Running baseline preprocessing with train/test split...", "PREPROCESS")
     cmd = [sys.executable, "baseline_preprocess.py"]
-    cmd.extend(["--split", "--train_split", str(config.train_split), "--seed", str(config.seed)])
+    if config.three_way_split:
+        cmd.extend(["--three_way_split", "--train_split", "0.8", "--seed", str(config.seed)])
+    else:
+        cmd.extend(["--split", "--train_split", str(config.train_split), "--seed", str(config.seed)])
     
     run_command(cmd, logger, "PREPROCESS")
     
     # Move split files to organized locations
     if Path("processed_dry_soil_data_train.csv").exists():
         baseline_train = pd.read_csv("processed_dry_soil_data_train.csv")
-        baseline_test = pd.read_csv("processed_dry_soil_data_test.csv")
-        
+        baseline_test  = pd.read_csv("processed_dry_soil_data_test.csv")
         baseline_train.to_csv(config.data_dir / "baseline_train.csv", index=False)
-        baseline_test.to_csv(config.data_dir / "baseline_test.csv", index=False)
-        
+        baseline_test.to_csv( config.data_dir / "baseline_test.csv",  index=False)
         logger.info(f"Baseline split: {len(baseline_train)} train, {len(baseline_test)} test", "PREPROCESS")
+        if config.three_way_split and Path("processed_dry_soil_data_cal.csv").exists():
+            baseline_cal = pd.read_csv("processed_dry_soil_data_cal.csv")
+            baseline_cal.to_csv(config.data_dir / "baseline_cal.csv", index=False)
+            logger.info(f"Baseline cal fold: {len(baseline_cal)} rows", "PREPROCESS")
     else:
         logger.error("Baseline train/test files not created by preprocessing", "PREPROCESS")
         raise FileNotFoundError("Baseline preprocessing did not create split files")
@@ -779,18 +787,23 @@ def preprocess_data(config: PipelineConfig, logger: PipelineLogger):
     # 2. Full (wet) preprocessing with splitting
     logger.info("Running full preprocessing with train/test split...", "PREPROCESS")
     cmd = [sys.executable, "full_preprocess.py"]
-    cmd.extend(["--split", "--train_split", str(config.train_split), "--seed", str(config.seed)])
+    if config.three_way_split:
+        cmd.extend(["--three_way_split", "--train_split", "0.8", "--seed", str(config.seed)])
+    else:
+        cmd.extend(["--split", "--train_split", str(config.train_split), "--seed", str(config.seed)])
     
     run_command(cmd, logger, "PREPROCESS")
     
     if Path("processed_wet_soil_data_train.csv").exists():
         wet_train = pd.read_csv("processed_wet_soil_data_train.csv")
-        wet_test = pd.read_csv("processed_wet_soil_data_test.csv")
-        
+        wet_test  = pd.read_csv("processed_wet_soil_data_test.csv")
         wet_train.to_csv(config.data_dir / "wet_train.csv", index=False)
-        wet_test.to_csv(config.data_dir / "wet_test.csv", index=False)
-        
+        wet_test.to_csv( config.data_dir / "wet_test.csv",  index=False)
         logger.info(f"Wet data split: {len(wet_train)} train, {len(wet_test)} test", "PREPROCESS")
+        if config.three_way_split and Path("processed_wet_soil_data_cal.csv").exists():
+            wet_cal = pd.read_csv("processed_wet_soil_data_cal.csv")
+            wet_cal.to_csv(config.data_dir / "wet_cal.csv", index=False)
+            logger.info(f"Wet cal fold: {len(wet_cal)} rows", "PREPROCESS")
     else:
         logger.error("Wet train/test files not created by preprocessing", "PREPROCESS")
         raise FileNotFoundError("Wet preprocessing did not create split files")
@@ -870,6 +883,7 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
             "--rssi_resolution_db", "1.0",
             "--posterior_samples", "6000",
             "--ppc_samples", "1200",
+            "--svi_guide", config.svi_guide,
         ]
 
         if not config.skip_mcmc:
@@ -901,13 +915,15 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
             "--training_scheme", "three_phase",
             "--seed", str(config.seed),
             "--replica_M", str(config.replica_M_full),
-            "--ppc_samples", "1000"
+            "--ppc_samples", "1000",
+            "--svi_guide", config.svi_guide,
+            "--prior_inflation", str(config.prior_inflation),
         ]
         if not config.skip_mcmc:
             cmd.extend([
                 "--mcmc_samples", str(config.mcmc_samples),
                 "--mcmc_warmup", str(config.mcmc_warmup),
-                "--mcmc_chains", str(config.mcmc_chains)
+                "--mcmc_chains", str(config.mcmc_chains),
             ])
         else:
             cmd.append("--skip_mcmc")
@@ -931,6 +947,7 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
         "--seed",     str(config.seed),
         "--posterior_samples", "5000",
         "--prediction_samples", "1000",
+        "--svi_guide", config.svi_guide,
     ]
     
     if not config.skip_mcmc:
@@ -1156,6 +1173,13 @@ def parse_arguments():
                        help="Skip MCMC training (SVI only)")
     parser.add_argument("--differential_only", action="store_true",
                        help="Run only the differential pipeline end-to-end")
+    parser.add_argument("--svi_guide", type=str, default="mean_field",
+                       choices=["mean_field", "full_rank"],
+                       help="SVI guide for all stages: mean_field=AutoNormal, full_rank=AutoMultivariateNormal.")
+    parser.add_argument("--prior_inflation", type=float, default=1.0,
+                       help="Multiply Stage-1 posterior SDs by this before using as Stage-2 priors (B2).")
+    parser.add_argument("--three_way_split", action="store_true",
+                       help="Use 80/10/10 train/cal/test instead of the default 90/10 split.")
     parser.add_argument("--eval_mode", choices=["pooled", "lovo", "both"], default="pooled",
                        help=(
                            "pooled: existing 90/10 split (interpolation / seen-levels baseline). "

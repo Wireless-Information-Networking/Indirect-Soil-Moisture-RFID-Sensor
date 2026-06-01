@@ -235,6 +235,7 @@ def fit_svi_model(
     seed: int,
     porosity: float,
     training_scheme: str,
+    svi_guide: str = "mean_field",
     verbose: bool,
 ):
     torch.manual_seed(seed)
@@ -244,7 +245,11 @@ def fit_svi_model(
 
     tensors = prepare_vwc_tensors(df, porosity=porosity, verbose=verbose)
     model_closure = build_model_closure(model_name, tensors, porosity)
-    guide = AutoNormal(model_closure)
+    if svi_guide == "full_rank":
+        from pyro.infer.autoguide import AutoMultivariateNormal
+        guide = AutoMultivariateNormal(model_closure)
+    else:
+        guide = AutoNormal(model_closure)
     optimizer = ClippedAdam({"lr": lr, "clip_norm": 10.0})
     svi = SVI(model_closure, guide, optimizer, loss=Trace_ELBO())
 
@@ -299,30 +304,30 @@ def fit_mcmc_model(
     seed: int,
     verbose: bool,
 ):
-    pyro.set_rng_seed(seed)
-    pyro.clear_param_store()
+    """Sequential multi-chain MCMC via mcmc_utils.run_mcmc_sequential."""
+    from mcmc_utils import run_mcmc_sequential, compute_chain_diagnostics, pool_samples
 
-    effective_samples = max(200, num_samples * max(1, num_chains))
-    start = time.time()
-
-    if verbose:
-        print(f"\n[MCMC] Starting MCMC inference...\n    Using single chain with {effective_samples} samples")
-
-    kernel = NUTS(model_closure, max_tree_depth=10, jit_compile=False, ignore_jit_warnings=True)
-    mcmc = MCMC(
-        kernel,
-        num_samples=effective_samples,
-        warmup_steps=num_warmup,
-        num_chains=1,
-        mp_context=None,
-        disable_progbar=not verbose,
+    t0 = time.time()
+    stacked, chain_meta = run_mcmc_sequential(
+        model_closure,
+        num_chains=num_chains,
+        num_samples=num_samples,
+        num_warmup=num_warmup,
+        max_tree_depth=10,
+        base_seed=seed,
+        verbose=verbose,
+        stage_name="vwc",
     )
-    mcmc.run()
-    total = time.time() - start
-
-    samples = mcmc.get_samples()
-    timing = {"sampling_time": total, "effective_samples": effective_samples}
-    return mcmc, samples, timing
+    diagnostics = compute_chain_diagnostics(stacked, chain_meta)
+    pooled = pool_samples(stacked)
+    timing = {
+        "sampling_time":     time.time() - t0,
+        "effective_samples": num_samples * num_chains,
+        "num_chains":        num_chains,
+        "chain_meta":        chain_meta,
+        "mcmc_diagnostics":  diagnostics,
+    }
+    return pooled, timing
 
 
 # =============================================================================
@@ -1077,6 +1082,9 @@ def parse_args():
     p.add_argument("--skip_mcmc", action="store_true")
     p.add_argument("--skip_plots", action="store_true")
     p.add_argument("--quiet", action="store_true")
+    p.add_argument("--svi_guide", type=str, default="mean_field",
+                   choices=["mean_field", "full_rank"],
+                   help="SVI guide: mean_field=AutoNormal, full_rank=AutoMultivariateNormal.")
     return p.parse_args()
 
 
@@ -1121,6 +1129,7 @@ def main():
             seed=args.seed,
             porosity=args.porosity,
             training_scheme=args.training_scheme,
+            svi_guide=args.svi_guide,
             verbose=verbose,
         )
 
@@ -1153,7 +1162,7 @@ def main():
 
             if not args.skip_mcmc:
                 try:
-                    _, mcmc_samples, timing = fit_mcmc_model(
+                    mcmc_samples, timing = fit_mcmc_model(
                         model_closure,
                         num_samples=args.mcmc_samples,
                         num_warmup=args.mcmc_warmup,
@@ -1266,7 +1275,7 @@ def main():
 
             if not args.skip_mcmc:
                 try:
-                    _, mcmc_samples, timing = fit_mcmc_model(
+                    mcmc_samples, timing = fit_mcmc_model(
                         model_closure,
                         num_samples=args.mcmc_samples,
                         num_warmup=args.mcmc_warmup,

@@ -124,6 +124,39 @@ def prepare_wet_soil_data():
 
 # ...existing code...
 
+def three_way_split_and_save(df, base_name, train_ratio=0.8, seed=42, group_cols=None):
+    """
+    Stratified 80/10/10 train/cal/test split.
+    Writes: <base_name>_train.csv, <base_name>_cal.csv, <base_name>_test.csv.
+    """
+    from sklearn.model_selection import train_test_split
+
+    if group_cols:
+        train_dfs, rem_dfs = [], []
+        for _, group_df in df.groupby(group_cols):
+            if len(group_df) >= 3:
+                tr, rem = train_test_split(group_df, train_size=train_ratio, random_state=seed, shuffle=True)
+                train_dfs.append(tr); rem_dfs.append(rem)
+            else:
+                train_dfs.append(group_df)
+        train_df    = pd.concat(train_dfs, ignore_index=True)
+        remainder   = pd.concat(rem_dfs,   ignore_index=True) if rem_dfs else train_df.sample(frac=0, random_state=seed)
+    else:
+        train_df, remainder = train_test_split(df, train_size=train_ratio, random_state=seed, shuffle=True)
+
+    # Split remainder 50/50 → cal / test
+    if len(remainder) >= 2:
+        cal_df, test_df = train_test_split(remainder, train_size=0.5, random_state=seed + 1, shuffle=True)
+    else:
+        cal_df, test_df = remainder, remainder
+
+    train_df.to_csv(f"{base_name}_train.csv", index=False)
+    cal_df.to_csv(  f"{base_name}_cal.csv",   index=False)
+    test_df.to_csv( f"{base_name}_test.csv",  index=False)
+    print(f"3-way split {base_name}: {len(train_df)} train / {len(cal_df)} cal / {len(test_df)} test")
+    return train_df, cal_df, test_df
+
+
 def split_and_save_data(df, base_name, train_ratio=0.9, seed=42, group_cols=None):
     """Split data into train/test and save both."""
     from sklearn.model_selection import train_test_split
@@ -162,21 +195,30 @@ if __name__ == "__main__":
     parser.add_argument("--train_split", type=float, default=0.9, help="Training split ratio")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     parser.add_argument("--split", action="store_true", help="Create train/test splits")
-    
+    parser.add_argument("--three_way_split", action="store_true",
+                        help="Produce train/cal/test (80/10/10) instead of train/test")
+
     args = parser.parse_args()
-    
+
     # Generate the processed data
     df = prepare_wet_soil_data()
     df.to_csv("processed_wet_soil_data.csv", index=False)
     print(f"Saved {len(df)} rows to processed_wet_soil_data.csv")
-    
-    # Create train/test splits if requested
-    if args.split:
-        train_df, test_df = split_and_save_data(
-            df, "processed_wet_soil_data", 
-            train_ratio=args.train_split, 
+
+    # Create splits if requested
+    if args.three_way_split:
+        three_way_split_and_save(
+            df, "processed_wet_soil_data",
+            train_ratio=args.train_split if args.train_split != 0.9 else 0.8,
             seed=args.seed,
-            group_cols=["vwc", "distance"]  # Group by VWC level and distance
+            group_cols=["vwc", "distance"],
+        )
+    elif args.split:
+        split_and_save_data(
+            df, "processed_wet_soil_data",
+            train_ratio=args.train_split,
+            seed=args.seed,
+            group_cols=["vwc", "distance"],
         )
     
     print(f"Columns: {list(df.columns)}")

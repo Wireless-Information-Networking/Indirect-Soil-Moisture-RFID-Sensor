@@ -372,6 +372,67 @@ def _sample_predictive_alpha(
     return (alpha_wet_obs.reshape(1, -1) + sigma * noise).clamp_min(0.0)  # [n_s, N]
 
 
+def _load_alpha_pred_npy(csv_path: Path) -> Optional[np.ndarray]:
+    """Load the sibling posterior-predictive alpha matrix for a CSV, if present.
+
+    Looks for "<csv_stem>_predalpha.npy" next to csv_path (e.g.
+    alpha_wet_vwc_test.csv -> alpha_wet_vwc_test_predalpha.npy), written by
+    main_pipeline._build_and_save_predictive_alpha. Absence is the normal,
+    backward-compatible case (older runs / non-log models).
+    """
+    csv_path = Path(csv_path)
+    npy_path = csv_path.with_name(f"{csv_path.stem}_predalpha.npy")
+    if not npy_path.exists():
+        return None
+    arr = np.load(npy_path)
+    return arr
+
+
+def _pair_predictive_samples(alpha_pred: torch.Tensor, *param_samples: torch.Tensor, seed: int):
+    """Align an [n_a, N] predictive-alpha matrix with one or more [n_p] parameter
+    sample vectors so they can be combined element-wise.
+
+    If n_a == n_p, returns them unchanged (already paired 1:1 by construction).
+    Otherwise subsamples BOTH sides independently to n = min(n_a, n_p) using a
+    fixed-seed RNG (random indices, not a head truncation) — this avoids
+    spuriously correlating the epistemic alpha draws with the (a, b) draws,
+    while staying reproducible across runs.
+    """
+    n_a = alpha_pred.shape[0]
+    n_p = len(param_samples[0])
+    if n_a == n_p:
+        return (alpha_pred,) + tuple(param_samples)
+    n = min(n_a, n_p)
+    g = torch.Generator().manual_seed(int(seed))
+    idx_a = torch.randperm(n_a, generator=g)[:n]
+    idx_p = torch.randperm(n_p, generator=g)[:n]
+    return (alpha_pred[idx_a],) + tuple(p[idx_p] for p in param_samples)
+
+
+def _picp_summary(vwc_true_pct: torch.Tensor, vwc_pred_samples_pct: torch.Tensor,
+                  levels=(0.50, 0.80, 0.90, 0.95)) -> Dict[str, float]:
+    """Raw (uncalibrated) PICP at each nominal level, plus mean 95% interval
+    width in %VWC — used to print before/after comparisons when the
+    posterior-predictive alpha propagation is enabled."""
+    yt = vwc_true_pct.detach().cpu().numpy()
+    out: Dict[str, float] = {}
+    for conf in levels:
+        lo_q, hi_q = (1.0 - conf) / 2.0, 1.0 - (1.0 - conf) / 2.0
+        lo = torch.quantile(vwc_pred_samples_pct, lo_q, dim=0).detach().cpu().numpy()
+        hi = torch.quantile(vwc_pred_samples_pct, hi_q, dim=0).detach().cpu().numpy()
+        out[f"picp_{int(round(conf * 100))}"] = float(np.mean((yt >= lo) & (yt <= hi)))
+        if abs(conf - 0.95) < 1e-9:
+            out["width_95"] = float(np.mean(hi - lo))
+    return out
+
+
+def _print_picp_before_after(tag: str, before: Dict[str, float], after: Dict[str, float]) -> None:
+    print(f"[VALIDATION][{tag}] Raw PICP before (level-mean std) -> after (posterior-predictive alpha):")
+    for k in ("picp_50", "picp_80", "picp_90", "picp_95"):
+        print(f"    {k}: {before[k]:.3f} -> {after[k]:.3f}")
+    print(f"    mean 95% interval width (%VWC): {before['width_95']:.3f} -> {after['width_95']:.3f}")
+
+
 def _plot_vwc_reliability_and_predictions(
     mu_cal, sigma_cal, y_cal,
     mu_test, sigma_test, y_test,
@@ -1016,8 +1077,16 @@ def evaluate_model_on_test_data(
     prediction_samples: int,
     mcmc_bundle=None,
     verbose: bool = True,
+    alpha_pred_samples: Optional[np.ndarray] = None,
 ):
-    """Evaluate trained model on test dataset using both SVI and MCMC"""
+    """Evaluate trained model on test dataset using both SVI and MCMC.
+
+    alpha_pred_samples: optional [n_samples, N] posterior-PREDICTIVE alpha
+    matrix (Stage-2 latent posterior ⊕ observation noise), row-aligned with
+    test_df. When provided AND model_name == "log", this is used directly as
+    the noisy-alpha matrix for both SVI and MCMC (bypassing
+    _sample_predictive_alpha). Absent -> identical old behavior.
+    """
     if verbose:
         print(f"\n[VALIDATION] Evaluating {model_name.upper()} model on test data...")
     
@@ -1108,12 +1177,27 @@ def evaluate_model_on_test_data(
         a_samples_svi = test_draws["a"]
         b_samples_svi = test_draws["b"]
 
-        alpha_noisy_t_l = _sample_predictive_alpha(alpha_wet_test_obs, alpha_wet_test_std, test_draws["obs_noise_scale"])
+        if alpha_pred_samples is not None:
+            # Posterior-PREDICTIVE alpha samples already encode Stage-2's
+            # latent posterior ⊕ observation noise — use directly, paired
+            # 1:1 (after alignment) with the Stage-3 (a, b) draws.
+            alpha_noisy_t_l, a_used_svi, b_used_svi = _pair_predictive_samples(
+                _tensor(alpha_pred_samples), a_samples_svi, b_samples_svi, seed=20260601
+            )
+            if verbose:
+                _alpha_noisy_old = _sample_predictive_alpha(alpha_wet_test_obs, alpha_wet_test_std, test_draws["obs_noise_scale"])
+                _vwc_old = predict_vwc_from_alpha_log(_alpha_noisy_old, a_samples_svi, b_samples_svi) * 100.0
+                _vwc_new = predict_vwc_from_alpha_log(alpha_noisy_t_l, a_used_svi, b_used_svi) * 100.0
+                _print_picp_before_after("LOG-SVI", _picp_summary(vwc_test_pct, _vwc_old), _picp_summary(vwc_test_pct, _vwc_new))
+        else:
+            alpha_noisy_t_l = _sample_predictive_alpha(alpha_wet_test_obs, alpha_wet_test_std, test_draws["obs_noise_scale"])
+            a_used_svi, b_used_svi = a_samples_svi, b_samples_svi
+
         vwc_pred_test_samples_svi = predict_vwc_from_alpha_log(
-            alpha_noisy_t_l, a_samples_svi, b_samples_svi
+            alpha_noisy_t_l, a_used_svi, b_used_svi
         ) * 100.0
         alpha_pred_test_samples_svi = predict_alpha_from_vwc_log(
-            vwc_test_pct, a_samples_svi, b_samples_svi
+            vwc_test_pct, a_used_svi, b_used_svi
         )
         svi_params = {
             "a_mean": float(a_samples_svi.mean()),
@@ -1266,13 +1350,27 @@ def evaluate_model_on_test_data(
         elif model_name == "log":
             a_samples_mcmc = mcmc_bundle["a_samples"]
             b_samples_mcmc = mcmc_bundle["b_samples"]
-            _ons_mc_tl = mcmc_bundle.get("obs_noise_samples", torch.ones(len(a_samples_mcmc)) * 0.5)
-            alpha_noisy_mc_tl = _sample_predictive_alpha(alpha_wet_test_obs, alpha_wet_test_std, _ons_mc_tl)
+
+            if alpha_pred_samples is not None:
+                alpha_noisy_mc_tl, a_used_mcmc, b_used_mcmc = _pair_predictive_samples(
+                    _tensor(alpha_pred_samples), a_samples_mcmc, b_samples_mcmc, seed=20260602
+                )
+                if verbose:
+                    _ons_mc_tl_old = mcmc_bundle.get("obs_noise_samples", torch.ones(len(a_samples_mcmc)) * 0.5)
+                    _alpha_noisy_old_mc = _sample_predictive_alpha(alpha_wet_test_obs, alpha_wet_test_std, _ons_mc_tl_old)
+                    _vwc_old_mc = predict_vwc_from_alpha_log(_alpha_noisy_old_mc, a_samples_mcmc, b_samples_mcmc) * 100.0
+                    _vwc_new_mc = predict_vwc_from_alpha_log(alpha_noisy_mc_tl, a_used_mcmc, b_used_mcmc) * 100.0
+                    _print_picp_before_after("LOG-MCMC", _picp_summary(vwc_test_pct, _vwc_old_mc), _picp_summary(vwc_test_pct, _vwc_new_mc))
+            else:
+                _ons_mc_tl = mcmc_bundle.get("obs_noise_samples", torch.ones(len(a_samples_mcmc)) * 0.5)
+                alpha_noisy_mc_tl = _sample_predictive_alpha(alpha_wet_test_obs, alpha_wet_test_std, _ons_mc_tl)
+                a_used_mcmc, b_used_mcmc = a_samples_mcmc, b_samples_mcmc
+
             vwc_pred_test_samples_mcmc = predict_vwc_from_alpha_log(
-                alpha_noisy_mc_tl, a_samples_mcmc, b_samples_mcmc
+                alpha_noisy_mc_tl, a_used_mcmc, b_used_mcmc
             ) * 100.0
             alpha_pred_test_samples_mcmc = predict_alpha_from_vwc_log(
-                vwc_test_pct, a_samples_mcmc, b_samples_mcmc
+                vwc_test_pct, a_used_mcmc, b_used_mcmc
             )
             mcmc_params = {
                 "a_mean": float(a_samples_mcmc.mean()),
@@ -1490,6 +1588,7 @@ def main():
 
     # Load test data if provided
     test_df = None
+    alpha_pred_test = None
     if args.test_csv:
         test_csv_path = Path(args.test_csv)
         if verbose:
@@ -1497,6 +1596,17 @@ def main():
         test_df = load_alpha_wet_data(test_csv_path, verbose=False)
         if verbose:
             print(f"[VALIDATION] Loaded {len(test_df)} test samples")
+
+        alpha_pred_test = _load_alpha_pred_npy(test_csv_path)
+        if alpha_pred_test is not None:
+            assert alpha_pred_test.shape[1] == len(test_df), (
+                f"alpha_pred row-count mismatch: {alpha_pred_test.shape[1]} vs test CSV {len(test_df)}"
+            )
+            assert not np.isnan(alpha_pred_test).any(), "alpha_pred_test contains NaNs"
+            if verbose:
+                print(f"[VALIDATION] Loaded posterior-predictive alpha samples "
+                      f"{alpha_pred_test.shape} from {test_csv_path.stem}_predalpha.npy "
+                      f"(LOG model test eval will use these directly)")
 
     if args.model == "both":
         model_names = ["power", "quadratic"]
@@ -1916,6 +2026,7 @@ def main():
                     args.porosity, args.prediction_samples,
                     mcmc_bundle=mcmc_bundle,
                     verbose=verbose,
+                    alpha_pred_samples=alpha_pred_test,
                 )
 
             results[model_name] = make_log_results_dict(
@@ -2259,7 +2370,15 @@ def main():
         try:
             from calibration import calibrate_and_report, save_calibration_report
 
-            cal_df_b3 = load_alpha_wet_data(Path(args.cal_csv), verbose=False)
+            cal_csv_path = Path(args.cal_csv)
+            cal_df_b3 = load_alpha_wet_data(cal_csv_path, verbose=False)
+
+            alpha_pred_cal = _load_alpha_pred_npy(cal_csv_path)
+            if alpha_pred_cal is not None:
+                assert alpha_pred_cal.shape[1] == len(cal_df_b3), (
+                    f"alpha_pred row-count mismatch: {alpha_pred_cal.shape[1]} vs cal CSV {len(cal_df_b3)}"
+                )
+                assert not np.isnan(alpha_pred_cal).any(), "alpha_pred_cal contains NaNs"
 
             guide_best = results[best_model]["svi"]["guide"]
             mc_best    = results[best_model]["svi"]["model_closure"]
@@ -2268,6 +2387,7 @@ def main():
                 best_model, guide_best, mc_best, cal_df_b3,
                 args.porosity, args.prediction_samples,
                 mcmc_bundle=None, verbose=False,
+                alpha_pred_samples=alpha_pred_cal,
             )
             if cal_eval.get("svi") is None:
                 raise ValueError("SVI cal evaluation returned None")

@@ -414,11 +414,11 @@ def extract_alpha_wet_data_regular(config: PipelineConfig, logger: PipelineLogge
         
         # Extract alpha_wet for train and test data
         alpha_wet_train_df = extract_alpha_wet_from_full_regression(
-            posterior_path, wet_train, config, logger
+            posterior_path, wet_train, config, logger, split_name="train"
         )
-        
+
         alpha_wet_test_df = extract_alpha_wet_from_full_regression(
-            posterior_path, wet_test, config, logger
+            posterior_path, wet_test, config, logger, split_name="test"
         )
         
         # Create VWC estimator directory
@@ -444,7 +444,7 @@ def extract_alpha_wet_data_regular(config: PipelineConfig, logger: PipelineLogge
             if wet_cal_path.exists():
                 wet_cal = pd.read_csv(wet_cal_path)
                 alpha_wet_cal_df = extract_alpha_wet_from_full_regression(
-                    posterior_path, wet_cal, config, logger
+                    posterior_path, wet_cal, config, logger, split_name="cal"
                 )
                 cal_out = config.regular_vwc_dir / "alpha_wet_vwc_cal.csv"
                 alpha_wet_cal_df.to_csv(cal_out, index=False)
@@ -1518,14 +1518,134 @@ def parse_arguments():
 # REAL ALPHA_WET EXTRACTION - COMPLETE IMPLEMENTATIONS
 # =================================================================================================================================== #
 
+# Fixed seeds for the predictive-alpha noise draw — reproducible, and distinct
+# per split so test/cal noise realizations don't accidentally correlate.
+_PREDALPHA_SEEDS = {"test": 20260601, "cal": 20260602}
+
+
+def _build_and_save_predictive_alpha(*, result: pd.DataFrame, estimates_df: pd.DataFrame,
+                                      posterior_path: Path, sigma_rx_mean: Optional[float],
+                                      svi_std_per_level: pd.Series, factor: float, depth: float,
+                                      config: "PipelineConfig", split_name: str,
+                                      logger: PipelineLogger) -> np.ndarray:
+    """
+    Build the Stage-2 posterior-PREDICTIVE alpha sample matrix for a test/cal
+    split and save it as a .npy sibling of alpha_wet_vwc_{split_name}.csv.
+
+    For each row j (VWC level vwc_j):
+        epistemic_j  = posterior SAMPLES of delta_alpha_per_vwc at that level
+                       (the Stage-2 latent posterior — NOT its level-mean std)
+        sigma_obs_j  = sqrt(sigma_rx_mean**2 + sigma_obs_emp_j**2)   [dB/RSSI-space]
+        s_alpha_j    = sigma_obs_j / (factor * depth)                [Np/m, aleatoric]
+        alpha_pred[:, j] = clamp_min(epistemic_j + s_alpha_j * N(0,1), 0)
+
+    Reuses the existing Stage-2 SVI posterior (posterior_stage2_direct_delta_alpha_samples.npz)
+    — no retraining. Returns the per-row aleatoric std array (sigma_alpha_obs)
+    for the caller to attach to the output CSV.
+    """
+    npz_path = posterior_path.parent / "posterior_stage2_direct_delta_alpha_samples.npz"
+    if not npz_path.exists():
+        raise FileNotFoundError(f"Stage-2 posterior samples not found: {npz_path}")
+    npz = np.load(npz_path)
+    if "delta_alpha_direct" not in npz:
+        raise KeyError(f"'delta_alpha_direct' not found in {npz_path} (keys: {list(npz.keys())})")
+
+    # [n_s, 1, N_train] (or [n_s, N_train]) -> [n_s, N_train]
+    da_direct = np.asarray(npz["delta_alpha_direct"])
+    da_direct = da_direct.reshape(da_direct.shape[0], -1)
+    n_train = da_direct.shape[1]
+    if n_train != len(estimates_df):
+        raise ValueError(
+            f"Training sample-count mismatch: npz has {n_train} measurement columns, "
+            f"estimates_df has {len(estimates_df)} rows."
+        )
+
+    # Recover delta_alpha_per_vwc SAMPLES exactly: within a Stage-2 posterior
+    # draw, delta_alpha_direct is identical across all measurements sharing a
+    # VWC level (it's delta_alpha_per_vwc[vwc_indices] broadcast). Picking one
+    # representative training-row column per level recovers the per-level
+    # latent posterior samples without retraining or re-running Predictive.
+    levels_sorted = sorted(float(v) for v in estimates_df["vwc"].unique())
+    rep_idx = []
+    for lvl in levels_sorted:
+        matches = estimates_df.index[np.isclose(estimates_df["vwc"].to_numpy(dtype=float), lvl)]
+        rep_idx.append(int(matches[0]))
+    da_samp = da_direct[:, rep_idx]  # [n_s, n_levels] — epistemic (latent) posterior samples
+    n_s = da_samp.shape[0]
+
+    level_to_pos = {lvl: i for i, lvl in enumerate(levels_sorted)}
+
+    def _col_index(v: float) -> int:
+        if v in level_to_pos:
+            return level_to_pos[v]
+        # Fallback for an unseen level: nearest training level (mirrors the
+        # global-mean fallback already used above for alpha_wet/alpha_wet_std).
+        return int(np.argmin([abs(v - lvl) for lvl in levels_sorted]))
+
+    vwc_arr = result["vwc"].to_numpy(dtype=float)
+    col_idx_arr = np.array([_col_index(v) for v in vwc_arr], dtype=int)
+    epistemic = da_samp[:, col_idx_arr]  # [n_s, N] — each row draws its level's latent posterior
+
+    n_rows = len(result)
+    sigma_emp_arr = (result["sigma_obs_emp"].to_numpy(dtype=float)
+                     if "sigma_obs_emp" in result.columns
+                     else np.zeros(n_rows, dtype=float))
+    sigma_rx_val = float(sigma_rx_mean) if sigma_rx_mean is not None else 0.0
+    sigma_obs_arr = np.sqrt(sigma_rx_val ** 2 + sigma_emp_arr ** 2)         # dB/RSSI-space
+    s_alpha_arr = sigma_obs_arr / (factor * depth)                          # Np/m aleatoric std
+
+    seed = _PREDALPHA_SEEDS.get(split_name, 0)
+    rng = np.random.default_rng(seed)
+    noise = rng.standard_normal(size=(n_s, n_rows))
+    alpha_pred = np.clip(epistemic + s_alpha_arr[np.newaxis, :] * noise, a_min=0.0, a_max=None)
+
+    if alpha_pred.shape[1] != len(result) or np.isnan(alpha_pred).any():
+        raise ValueError(
+            f"alpha_pred shape/NaN check failed: shape={alpha_pred.shape}, "
+            f"expected N={len(result)}, NaNs={int(np.isnan(alpha_pred).sum())}"
+        )
+
+    config.regular_vwc_dir.mkdir(parents=True, exist_ok=True)
+    npy_path = config.regular_vwc_dir / f"alpha_wet_vwc_{split_name}_predalpha.npy"
+    np.save(npy_path, alpha_pred.astype(np.float32))
+    logger.info(
+        f"[PRED-ALPHA {split_name}] Saved posterior-predictive alpha samples "
+        f"{alpha_pred.shape} (seed={seed}) -> {npy_path.name}",
+        "EXTRACT"
+    )
+
+    # Per-level diagnostic: the √n confidence-vs-prediction interval gap.
+    for lvl, pos in level_to_pos.items():
+        mask = np.isclose(vwc_arr, lvl)
+        if not mask.any():
+            continue
+        old_std = float(svi_std_per_level.loc[lvl]) if lvl in svi_std_per_level.index else float("nan")
+        new_std = float(np.mean(s_alpha_arr[mask]))
+        ratio = (new_std / old_std) if (old_std and old_std > 0) else float("nan")
+        logger.info(
+            f"[PRED-ALPHA {split_name}] VWC={int(lvl)}%  sigma_rx_mean={sigma_rx_val:.4f} dB  "
+            f"alpha-space aleatoric std={new_std:.4f} Np/m  old level-mean std={old_std:.4f} Np/m  "
+            f"ratio(new/old)={ratio:.2f}",
+            "EXTRACT"
+        )
+
+    return s_alpha_arr
+
+
 def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.DataFrame,
-                                          config: PipelineConfig, logger: PipelineLogger) -> pd.DataFrame:
+                                          config: PipelineConfig, logger: PipelineLogger,
+                                          split_name: Optional[str] = None) -> pd.DataFrame:
     """
     Assign per-measurement alpha_wet to wet_data by matching each row's VWC level
     to the Stage-2 posterior mean delta_alpha for that level.
 
     This produces one output row per wet_data measurement (not per training
     measurement), giving an honest N_test when called with the test split.
+
+    When split_name is "test" or "cal", this also builds and saves a
+    posterior-PREDICTIVE alpha sample matrix (Stage-2 latent posterior of
+    delta_alpha_per_vwc ⊕ per-measurement observation noise) as a sibling
+    .npy file — see _build_and_save_predictive_alpha.
     """
     if not posterior_path.exists():
         raise FileNotFoundError(f"Posterior file not found: {posterior_path}")
@@ -1554,14 +1674,17 @@ def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.Da
     _FACTOR  = 17.372        # 2*(20/ln10), the dBm → Np/m conversion factor
     _STD_FLOOR = 0.05        # Np/m floor (matches ALPHA_WET_STD_FLOOR in vwc_estimator.py)
 
-    # Stage-2 sigma_rx → alpha-space noise
+    # Stage-2 sigma_rx (raw, dB/RSSI-space) → alpha-space noise
+    _sigma_rx = None
     try:
         s2_payload = _load_pt_tolerant(posterior_path)
         _sigma_rx = s2_payload.get("posterior", {}).get("sigma_rx", {}).get("mean")
         if _sigma_rx is not None:
             if torch.is_tensor(_sigma_rx):
                 _sigma_rx = float(_sigma_rx.detach().cpu().numpy().reshape(-1)[0])
-            sigma_rx_alpha = float(_sigma_rx) / (_FACTOR * _DEPTH)   # Np/m
+            else:
+                _sigma_rx = float(_sigma_rx)
+            sigma_rx_alpha = _sigma_rx / (_FACTOR * _DEPTH)   # Np/m
         else:
             sigma_rx_alpha = 0.0
     except Exception:
@@ -1604,7 +1727,35 @@ def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.Da
         result["alpha_wet"].fillna(global_mean, inplace=True)
         result["alpha_wet_std"].fillna(global_std, inplace=True)
 
+    # ------------------------------------------------------------------
+    # Posterior-PREDICTIVE alpha samples (test/cal only).
+    #
+    # alpha_wet_std above is a CONFIDENCE interval on the per-level MEAN
+    # (Stage-2 pools ~40 measurements per level into one delta_alpha_per_vwc
+    # draw, so its posterior std ∝ 1/√n). A single new measurement instead
+    # inherits the per-measurement RSSI noise (sigma_rx ⊕ sigma_obs_emp).
+    # Build the honest predictive distribution here — Stage-2 latent
+    # posterior (epistemic) ⊕ observation noise (aleatoric) — and hand the
+    # sample matrix straight to Stage 3 so intervals stop being overconfident
+    # by ≈ √(measurements_per_level).
+    # ------------------------------------------------------------------
+    if split_name in ("test", "cal"):
+        try:
+            sigma_alpha_obs = _build_and_save_predictive_alpha(
+                result=result, estimates_df=estimates_df, posterior_path=posterior_path,
+                sigma_rx_mean=_sigma_rx, svi_std_per_level=_svi_std,
+                factor=_FACTOR, depth=_DEPTH,
+                config=config, split_name=split_name, logger=logger,
+            )
+            result["sigma_alpha_obs"] = sigma_alpha_obs
+        except Exception as e:
+            logger.info(f"[PRED-ALPHA {split_name}] Skipped (predictive alpha build failed: {e})", "EXTRACT")
+
     keep = ["vwc", "alpha_wet", "alpha_wet_std"]
+    if "sigma_obs_emp" in result.columns:
+        keep.append("sigma_obs_emp")
+    if "sigma_alpha_obs" in result.columns:
+        keep.append("sigma_alpha_obs")
     for col in ["distance", "power_dbm", "frequencyMHz", "rssi"]:
         if col in result.columns:
             keep.append(col)

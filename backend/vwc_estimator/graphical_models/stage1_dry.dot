@@ -1,0 +1,41 @@
+digraph {
+	beta [label=beta fillcolor=white shape=ellipse style=filled]
+	L_pol [label=L_pol fillcolor=white shape=ellipse style=filled]
+	alpha_dry [label=alpha_dry fillcolor=white shape=ellipse style=filled]
+	mu_GTX [label=mu_GTX fillcolor=white shape=ellipse style=filled]
+	sigma_GTX [label=sigma_GTX fillcolor=white shape=ellipse style=filled]
+	mu_CL [label=mu_CL fillcolor=white shape=ellipse style=filled]
+	sigma_CL [label=sigma_CL fillcolor=white shape=ellipse style=filled]
+	mu_RCS [label=mu_RCS fillcolor=white shape=ellipse style=filled]
+	sigma_RCS [label=sigma_RCS fillcolor=white shape=ellipse style=filled]
+	sigma_rx [label=sigma_rx fillcolor=white shape=ellipse style=filled]
+	subgraph cluster_tag_plate {
+		label=tag_plate labeljust=r labelloc=b
+		RCS_tag [label=RCS_tag fillcolor=white shape=ellipse style=filled]
+	}
+	subgraph cluster_tx_ant_plate {
+		label=tx_ant_plate labeljust=r labelloc=b
+		G_TX [label=G_TX fillcolor=white shape=ellipse style=filled]
+		C_TX [label=C_TX fillcolor=white shape=ellipse style=filled]
+	}
+	subgraph cluster_data_plate {
+		label=data_plate labeljust=r labelloc=b
+		P_TX [label=P_TX fillcolor=white shape=ellipse style=filled]
+		y [label=y fillcolor=gray shape=ellipse style=filled]
+	}
+	mu_RCS -> RCS_tag
+	sigma_RCS -> RCS_tag
+	mu_GTX -> G_TX
+	sigma_GTX -> G_TX
+	mu_CL -> C_TX
+	sigma_CL -> C_TX
+	beta -> y
+	L_pol -> y
+	alpha_dry -> y
+	RCS_tag -> y
+	G_TX -> y
+	C_TX -> y
+	sigma_rx -> y
+	P_TX -> y
+	distribution_description_node [label="beta ~ Normal\lL_pol ~ Normal\lalpha_dry ~ HalfNormal\lmu_GTX ~ Normal\lsigma_GTX ~ HalfNormal\lmu_CL ~ Normal\lsigma_CL ~ HalfNormal\lmu_RCS ~ Normal\lsigma_RCS ~ HalfNormal\lRCS_tag ~ Normal\lG_TX ~ Normal\lC_TX ~ Normal\lsigma_rx ~ HalfNormal\lP_TX ~ Normal\ly ~ Normal\l" shape=plaintext]
+}

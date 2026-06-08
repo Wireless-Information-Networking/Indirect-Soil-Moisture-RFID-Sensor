@@ -1,0 +1,165 @@
+{
+  "completed": true,
+  "successful_evaluations": [
+    "full_regression",
+    "vwc_estimator"
+  ],
+  "individual_results": {
+    "full_regression": {
+      "N_test": 32,
+      "mae": 2.6515667796088467,
+      "mae_ci95": [
+        1.8981954800156737,
+        3.4480797971089006
+      ],
+      "rmse": 3.497589266654383,
+      "rmse_ci95": [
+        2.5844571741376194,
+        4.319133503582808
+      ],
+      "r2": 0.7067247163204319,
+      "r2_ci95": [
+        0.5139584649226344,
+        0.7865247904954111
+      ],
+      "bootstrap_n_resamples": 2000,
+      "bootstrap_seed": 42,
+      "completed": true,
+      "units": "dBm_rssi",
+      "eval_mode": "pooled_interpolation",
+      "inference": "SVI_posterior_mean",
+      "model_type": "full_regression",
+      "test_set_note": "wet_test.csv, genuine held-out RSSI evaluation"
+    },
+    "vwc_estimator": {
+      "completed": true,
+      "N_test": 32,
+      "n_test_samples": 32,
+      "vwc_mae": 0.6621310114860535,
+      "vwc_rmse": 0.7950778217585401,
+      "vwc_r2": 0.9682934799923609,
+      "vwc_units": "pct_vwc",
+      "model_parameters": {
+        "a": {
+          "mean": 2.7689234624534462,
+          "std": 0.007323610872695018
+        },
+        "b": {
+          "mean": -3.8336381912231445,
+          "std": 0.010370977222919464
+        }
+      },
+      "model_type": "log",
+      "detailed_metrics": {
+        "svi": {
+          "N_test": 32,
+          "mae": 0.6621310114860535,
+          "mae_ci95": [
+            0.5104834735393524,
+            0.8127318754792212
+          ],
+          "rmse": 0.7950778217585401,
+          "rmse_ci95": [
+            0.6811210325756333,
+            0.9003475408105065
+          ],
+          "r2": 0.9682934799923609,
+          "r2_ci95": [
+            0.9468154267321358,
+            0.9777580920345124
+          ],
+          "bootstrap_n_resamples": 2000,
+          "bootstrap_seed": 42,
+          "picp_50": 0.25,
+          "picp_50_ci95": [
+            0.09375,
+            0.40625
+          ],
+          "picp_80": 0.25,
+          "picp_80_ci95": [
+            0.09375,
+            0.40625
+          ],
+          "picp_90": 0.25,
+          "picp_90_ci95": [
+            0.09375,
+            0.40625
+          ],
+          "picp_95": 0.25,
+          "picp_95_ci95": [
+            0.09375,
+            0.40625
+          ],
+          "nlpd": 27.315099596139987,
+          "nlpd_ci95": [
+            21.10769221621742,
+            33.11209756391519
+          ],
+          "inference": "SVI",
+          "vwc_units": "pct_vwc",
+          "inversion": "VWC%=exp((alpha-b)/a)",
+          "eval_mode": "pooled_interpolation",
+          "test_set_note": "alpha_wet from Stage-2 posterior mean at matching VWC level"
+        },
+        "mcmc": {
+          "N_test": 32,
+          "mae": 0.6865708827972412,
+          "mae_ci95": [
+            0.5383720397949219,
+            0.83782809227705
+          ],
+          "rmse": 0.81699772405309,
+          "rmse_ci95": [
+            0.688940125661573,
+            0.935532392794045
+          ],
+          "r2": 0.9665211144271885,
+          "r2_ci95": [
+            0.9446671987890586,
+            0.9759759110275775
+          ],
+          "bootstrap_n_resamples": 2000,
+          "bootstrap_seed": 42,
+          "picp_50": 0.0,
+          "picp_50_ci95": [
+            0.0,
+            0.0
+          ],
+          "picp_80": 0.25,
+          "picp_80_ci95": [
+            0.09375,
+            0.40625
+          ],
+          "picp_90": 0.25,
+          "picp_90_ci95": [
+            0.09375,
+            0.40625
+          ],
+          "picp_95": 0.25,
+          "picp_95_ci95": [
+            0.09375,
+            0.40625
+          ],
+          "nlpd": 5.080053839307923,
+          "nlpd_ci95": [
+            3.6726925623529167,
+            6.441923519347918
+          ],
+          "inference": "MCMC",
+          "vwc_units": "pct_vwc",
+          "inversion": "VWC%=exp((alpha-b)/a)",
+          "eval_mode": "pooled_interpolation"
+        }
+      }
+    }
+  },
+  "test_datasets_found": [
+    "full_regression",
+    "vwc_estimator"
+  ],
+  "vwc_performance": {
+    "rmse": 0.7950778217585401,
+    "mae": 0.6621310114860535,
+    "r2": 0.9682934799923609
+  }
+}

@@ -1781,7 +1781,13 @@ def _parse_args():
     p.add_argument("--write_flags_md", action="store_true",
                    help="Write a markdown file documenting execution flags into --out_dir.")
     # Add to _parse_args() in both scripts:
-    p.add_argument("--skip_mcmc", action="store_true", 
+    p.add_argument("--cal_csv", type=str, default=None,
+                   help="Calibration fold CSV (baseline_cal.csv) for B3 dry-RSSI recalibration. "
+                        "Requires --test_csv. Only relevant with --three_way_split preprocessing.")
+    p.add_argument("--test_csv", type=str, default=None,
+                   help="Test fold CSV (baseline_test.csv) for B3 dry-RSSI recalibration. "
+                        "Requires --cal_csv.")
+    p.add_argument("--skip_mcmc", action="store_true",
                 help="Skip MCMC training (only run SVI).")
     p.add_argument("--mcmc_samples", type=int, default=2000,
                 help="Number of MCMC samples per chain.")
@@ -1947,6 +1953,42 @@ def main():
     if verbose:
         print(f"[OK] Saved run summary JSON to: {out_dir / 'run_summary.json'}")
         print(f"[INFO] Training-set PPC metrics: {metrics}")
+
+    # ------------------------------ B3: dry-RSSI recalibration ------------------------------ #
+    if getattr(args, 'cal_csv', None) and getattr(args, 'test_csv', None):
+        try:
+            from calibration import calibrate_and_report, save_calibration_report
+            cal_df_b3  = load_experiment_dataframe(csv=args.cal_csv,  verbose=False,
+                                                   include_filename_col=False)
+            test_df_b3 = load_experiment_dataframe(csv=args.test_csv, verbose=False,
+                                                   include_filename_col=False)
+            if verbose:
+                print(f"[B3] Stage-1 cal fold: {len(cal_df_b3)} rows | test fold: {len(test_df_b3)} rows")
+
+            cal_ppc_b3  = posterior_predictive_stage1_dry(cal_df_b3,  guide, mapping, ns=args.ppc_samples)
+            test_ppc_b3 = posterior_predictive_stage1_dry(test_df_b3, guide, mapping, ns=args.ppc_samples)
+
+            y_cal     = cal_ppc_b3['tensors'][0].detach().cpu().numpy()
+            mu_cal    = cal_ppc_b3['y_mean'].detach().cpu().numpy()
+            sigma_cal = cal_ppc_b3['y_stack'].std(dim=0).detach().cpu().numpy()
+
+            y_test_b3     = test_ppc_b3['tensors'][0].detach().cpu().numpy()
+            mu_test_b3    = test_ppc_b3['y_mean'].detach().cpu().numpy()
+            sigma_test_b3 = test_ppc_b3['y_stack'].std(dim=0).detach().cpu().numpy()
+
+            b3_report = calibrate_and_report(
+                mu_cal, sigma_cal, y_cal,
+                mu_test_b3, sigma_test_b3, y_test_b3,
+                alpha=0.05,
+                label="Stage-1 dry RSSI (dBm)",
+                n_boot=2000,
+                seed=args.seed,
+            )
+            save_calibration_report(out_dir / 'b3_calibration_report_rssi.json', b3_report)
+            if verbose:
+                print(f"[B3] Stage-1 dry RSSI calibration report → {out_dir / 'b3_calibration_report_rssi.json'}")
+        except Exception as _b3_err:
+            print(f"[B3] WARNING: Stage-1 RSSI recalibration failed ({_b3_err}); skipping.")
 
     # MCMC Alternative Training
     # ------------------------------ #

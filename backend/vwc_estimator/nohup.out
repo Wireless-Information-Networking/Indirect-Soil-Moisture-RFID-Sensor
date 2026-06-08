@@ -1,0 +1,2448 @@
+
+══════════════════════════════════════════════════════════════════
+[2026-06-01 17:41:20] VWC pipeline — full run started
+══════════════════════════════════════════════════════════════════
+[2026-06-01 17:41:20] Working dir : /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/backend/vwc_estimator
+[2026-06-01 17:41:20] Log file    : run_all_20260601_174120.log
+[2026-06-01 17:41:20] Outputs     : pipeline_results  |  pipeline_results_pi20  |  pipeline_results_pi50
+[2026-06-01 17:41:20] Est. runtime: 5–8 h total  (main ≈4–6 h · B2×2 ≈1 h each)
+
+
+══════════════════════════════════════════════════════════════════
+[2026-06-01 17:41:20] Step 0 — removing previous results
+══════════════════════════════════════════════════════════════════
+[2026-06-01 17:41:20] Done.
+
+══════════════════════════════════════════════════════════════════
+[2026-06-01 17:41:20] Step 1 — main pipeline  (prior_inflation=1.0 · eval_mode=both · 4-chain MCMC)
+══════════════════════════════════════════════════════════════════
+[17:41:21] [MAIN] Starting VWC Estimation Pipeline
+[17:41:21] [MAIN] Configuration: seed=42, train_split=0.9
+[17:41:21] [MAIN] Output directory: pipeline_results
+[17:41:21] [PIPELINE] Starting PREPROCESSING...
+[17:41:21] [PREPROCESS] Running baseline preprocessing with train/test split...
+[17:41:21] [PREPROCESS] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python baseline_preprocess.py --three_way_split --train_split 0.8 --seed 42
+[17:41:44] [PREPROCESS] Output: Saved 114 rows to processed_dry_soil_data.csv
+3-way split processed_dry_soil_data: 82 train / 16 cal / 16 test
+Columns: ['distance', 'antenna', 'EPC', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n', 'lambda', 'rssi', 'rssi_sem', 'sigma_obs_emp', 'depth']
+Sample of aggregated measurements per point: count    114.000000
+mean      52.824561
+std       33.359996
+min        1.000000
+25%       28.250000
+50%       49.000000
+75%       70.250000
+max      141.000000
+Name: n, dtype: float64
+[17:41:44] [PREPROCESS] Baseline split: 82 train, 16 test
+[17:41:44] [PREPROCESS] Baseline cal fold: 16 rows
+[17:41:44] [PREPROCESS] Running full preprocessing with train/test split...
+[17:41:44] [PREPROCESS] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python full_preprocess.py --three_way_split --train_split 0.8 --seed 42
+[17:41:49] [PREPROCESS] Output: VWC range in dataset: 4.0 - 16.0%
+Number of unique VWC levels: 4
+[VWC VALIDATION] Found VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16)]
+[VWC VALIDATION] Expected VWC levels: [4, 8, 12, 16]
+[VWC VALIDATION] Number of unique levels: 4
+[VWC VALIDATION] Measurements per VWC level:
+  VWC 4%: 58 measurements
+  VWC 8%: 53 measurements
+  VWC 12%: 73 measurements
+  VWC 16%: 52 measurements
+Saved 236 rows to processed_wet_soil_data.csv
+3-way split processed_wet_soil_data: 172 train / 32 cal / 32 test
+Columns: ['distance', 'antenna', 'EPC', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n', 'lambda', 'vwc', 'rssi', 'rssi_sem', 'sigma_obs_emp', 'depth']
+VWC range: 4.00 - 16.00
+[17:41:49] [PREPROCESS] Wet data split: 172 train, 32 test
+[17:41:49] [PREPROCESS] Wet cal fold: 32 rows
+[17:41:49] [PREPROCESS] Running differential preprocessing with train/test split...
+[17:41:49] [PREPROCESS] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python differential_preprocess.py --mode both --out_dir . --split --train_split 0.9 --seed 42
+[17:42:19] [PREPROCESS] Output: Processing differential dry data...
+[INFO] Loading dry soil distance dataset...
+[INFO] After far-field filtering: 84431 measurements
+[INFO] Processing tag pair: 000833b2ddd9014000000000 (depth=15cm) vs 000a33b2ddd9014000000000 (depth=25cm)
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: False
+[DEBUG] VWC range: 0.000 to 0.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first')]
+[DEBUG] df_agg.columns length: 10
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Skipping VWC processing (dry soil - all zeros)
+[INFO] Processed tag 000833b2ddd9014000000000 (depth=15cm): 228 measurement groups
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: False
+[DEBUG] VWC range: 0.000 to 0.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first')]
+[DEBUG] df_agg.columns length: 10
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Skipping VWC processing (dry soil - all zeros)
+[INFO] Processed tag 000a33b2ddd9014000000000 (depth=25cm): 228 measurement groups
+[INFO] Processed data - Shallow: 228 points, Deep: 228 points
+[DEBUG] Shallow columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda', 'sigma_obs_emp', 'tag_id', 'tag_depth']
+[DEBUG] Deep columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda', 'sigma_obs_emp', 'tag_id', 'tag_depth']
+[DEBUG] Merge columns: ['distance', 'antenna', 'power_dbm', 'frequencyMHz']
+[DEBUG] After merge columns: ['distance_bin_shallow', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean_shallow', 'rssi_std_shallow', 'n_measurements_shallow', 'distance', 'depth_shallow', 'lambda_shallow', 'sigma_obs_emp_shallow', 'tag_id_shallow', 'tag_depth_shallow', 'distance_bin_deep', 'rssi_mean_deep', 'rssi_std_deep', 'n_measurements_deep', 'depth_deep', 'lambda_deep', 'sigma_obs_emp_deep', 'tag_id_deep', 'tag_depth_deep']
+[INFO] Matched pairs: 228 differential measurements
+[INFO] Matched pairs: 228 differential measurements
+[DEBUG] Using RSSI columns: rssi_mean_shallow - rssi_mean_deep
+[INFO] Final differential dry data: 228 measurements
+[INFO] Delta RSSI range: 0.08 to 15.94 dB
+Saved 228 rows to processed_differential_dry_data.csv
+Split processed_differential_dry_data: 196 train, 32 test
+Processing differential wet data...
+[INFO] Loading VWC datasets...
+[INFO] Combined VWC data: 271690 measurements
+[INFO] VWC range: 4.0% to 20.0%
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: True
+[DEBUG] VWC range: 4.000 to 20.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('vwc', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first'), ('vwc', 'mean')]
+[DEBUG] df_agg.columns length: 12
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'vwc', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Processing VWC data (wet soil)
+[DEBUG] VWC sample values: [4.0, 4.0, 4.0, 4.0, 4.0]
+[DEBUG] Final VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16), np.int64(20)]
+[INFO] Processed tag 000833b2ddd9014000000000 (depth=15cm): 734 measurement groups
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: True
+[DEBUG] VWC range: 4.000 to 20.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('vwc', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first'), ('vwc', 'mean')]
+[DEBUG] df_agg.columns length: 12
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'vwc', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Processing VWC data (wet soil)
+[DEBUG] VWC sample values: [4.0, 4.0, 4.0, 4.0, 4.0]
+[DEBUG] Final VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16), np.int64(20)]
+[INFO] Processed tag 000a33b2ddd9014000000000 (depth=25cm): 637 measurement groups
+[INFO] Processed VWC data - Shallow: 734 points, Deep: 637 points
+[INFO] Matched VWC pairs: 637 differential measurements
+[DEBUG] Using RSSI columns: rssi_mean_shallow - rssi_mean_deep
+[VWC VALIDATION] Found VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16), np.int64(20)]
+[VWC VALIDATION] Expected VWC levels: [4, 8, 12, 16, 20]
+[VWC VALIDATION] Number of unique levels: 5
+[VWC VALIDATION] Measurements per VWC level:
+  VWC 4%: 170 measurements
+  VWC 8%: 105 measurements
+  VWC 12%: 178 measurements
+  VWC 16%: 172 measurements
+  VWC 20%: 12 measurements
+[INFO] Final differential wet data: 637 measurements
+[INFO] Delta RSSI range: 0.00 to 17.63 dB
+Saved 637 rows to processed_differential_wet_data.csv
+Split processed_differential_wet_data: 542 train, 95 test
+Differential preprocessing completed!
+[17:42:19] [PREPROCESS] Moved processed_differential_dry_data_train.csv → differential_dry_train.csv (196 rows)
+[17:42:19] [PREPROCESS] Moved processed_differential_dry_data_test.csv → differential_dry_test.csv (32 rows)
+[17:42:19] [PREPROCESS] Moved processed_differential_wet_data_train.csv → differential_wet_train.csv (542 rows)
+[17:42:19] [PREPROCESS] Moved processed_differential_wet_data_test.csv → differential_wet_test.csv (95 rows)
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_dry_soil_data.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_dry_soil_data_train.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_dry_soil_data_test.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_wet_soil_data.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_wet_soil_data_train.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_wet_soil_data_test.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_differential_dry_data.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_differential_dry_data_train.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_differential_dry_data_test.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_differential_wet_data.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_differential_wet_data_train.csv
+[17:42:19] [PREPROCESS] Cleaned up temporary file: processed_differential_wet_data_test.csv
+[17:42:19] [PIPELINE] Completed PREPROCESSING in 57.8s
+[17:42:19] [PIPELINE] Starting REGULAR_PIPELINE...
+[17:42:19] [REGULAR] Running baseline regression on TRAINING data...
+[17:42:19] [BASELINE] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python baseline_regression.py --csv pipeline_results/data/baseline_train.csv --out_dir pipeline_results/regular_model/01_baseline --steps 10000 --lr 0.004 --training_scheme three_phase --seed 42 --force_monostatic --keep_only_ant 2 --learn_rssi_offset --replica_M 190 --rssi_resolution_db 1.0 --posterior_samples 6000 --ppc_samples 1200 --svi_guide mean_field --mcmc_samples 2000 --mcmc_warmup 1000 --mcmc_chains 4 --cal_csv pipeline_results/data/baseline_cal.csv --test_csv pipeline_results/data/baseline_test.csv
+[21:26:28] [BASELINE] Output: [INFO] Data import completed: 1 file(s) -> dataframe shape (82, 14)
+       [01] pipeline_results/data/baseline_train.csv
+[INFO] Input mode: single CSV -> pipeline_results/data/baseline_train.csv
+[INFO] Shape: (82, 14)
+[INFO] Columns: ['distance', 'antenna', 'EPC', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n', 'lambda', 'rssi', 'rssi_sem', 'sigma_obs_emp', 'depth', 'source_file']
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: warmup | steps=2500 | lr=0.008
+------------------------------------------------------------------------------------------------------------------------
+[warmup] step     1/2500  | ELBO:    47447.692 | Avg(100):    47447.692
+[warmup] step   251/2500  | ELBO:    32237.685 | Avg(100):    34372.860
+[warmup] step   501/2500  | ELBO:    26039.601 | Avg(100):    26898.876
+[warmup] step   751/2500  | ELBO:    21967.514 | Avg(100):    22824.667
+[warmup] step  1001/2500  | ELBO:    18529.041 | Avg(100):    19115.130
+[warmup] step  1251/2500  | ELBO:    15127.170 | Avg(100):    15734.990
+[warmup] step  1501/2500  | ELBO:    12178.920 | Avg(100):    12699.991
+[warmup] step  1751/2500  | ELBO:     9493.447 | Avg(100):     9998.476
+[warmup] step  2001/2500  | ELBO:     7326.259 | Avg(100):     7645.009
+[warmup] step  2251/2500  | ELBO:     5194.694 | Avg(100):     5635.342
+[warmup] step  2500/2500  | ELBO:     3621.276 | Avg(100):     3945.353
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: main_fit | steps=5000 | lr=0.004
+------------------------------------------------------------------------------------------------------------------------
+[main_fit] step     1/5000  | ELBO:     3562.667 | Avg(100):     3562.667
+[main_fit] step   251/5000  | ELBO:     2960.636 | Avg(100):     3087.931
+[main_fit] step   501/5000  | ELBO:     2369.442 | Avg(100):     2459.319
+[main_fit] step   751/5000  | ELBO:     1825.488 | Avg(100):     1924.425
+[main_fit] step  1001/5000  | ELBO:     1402.140 | Avg(100):     1477.674
+[main_fit] step  1251/5000  | ELBO:     1030.875 | Avg(100):     1111.882
+[main_fit] step  1501/5000  | ELBO:      752.573 | Avg(100):      822.194
+[main_fit] step  1751/5000  | ELBO:      547.433 | Avg(100):      600.390
+[main_fit] step  2001/5000  | ELBO:      413.704 | Avg(100):      432.063
+[main_fit] step  2251/5000  | ELBO:      288.088 | Avg(100):      322.409
+[main_fit] step  2501/5000  | ELBO:      229.999 | Avg(100):      246.603
+[main_fit] step  2751/5000  | ELBO:      189.959 | Avg(100):      202.881
+[main_fit] step  3001/5000  | ELBO:      161.979 | Avg(100):      173.786
+[main_fit] step  3251/5000  | ELBO:      174.006 | Avg(100):      158.783
+[main_fit] step  3501/5000  | ELBO:      157.407 | Avg(100):      148.091
+[main_fit] step  3751/5000  | ELBO:      135.646 | Avg(100):      143.499
+[main_fit] step  4001/5000  | ELBO:      138.259 | Avg(100):      141.736
+[main_fit] step  4251/5000  | ELBO:      138.238 | Avg(100):      140.753
+[main_fit] step  4501/5000  | ELBO:      145.960 | Avg(100):      139.947
+[main_fit] step  4751/5000  | ELBO:      137.390 | Avg(100):      140.010
+[main_fit] step  5000/5000  | ELBO:      135.282 | Avg(100):      139.500
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: fine_tune | steps=2500 | lr=0.0016
+------------------------------------------------------------------------------------------------------------------------
+[fine_tune] step     1/2500  | ELBO:      138.353 | Avg(100):      138.353
+[fine_tune] step   251/2500  | ELBO:      136.863 | Avg(100):      138.894
+[fine_tune] step   501/2500  | ELBO:      145.477 | Avg(100):      139.222
+[fine_tune] step   751/2500  | ELBO:      137.644 | Avg(100):      138.627
+[fine_tune] step  1001/2500  | ELBO:      138.007 | Avg(100):      138.045
+[fine_tune] step  1251/2500  | ELBO:      137.095 | Avg(100):      138.744
+[fine_tune] step  1501/2500  | ELBO:      137.439 | Avg(100):      138.612
+[fine_tune] step  1751/2500  | ELBO:      132.496 | Avg(100):      137.839
+[fine_tune] step  2001/2500  | ELBO:      146.606 | Avg(100):      138.963
+[fine_tune] step  2251/2500  | ELBO:      133.040 | Avg(100):      138.350
+[fine_tune] step  2500/2500  | ELBO:      133.344 | Avg(100):      138.578
+[OK] Saved posterior summary to: pipeline_results/regular_model/01_baseline/posterior_stage1_dry.pt
+[OK] Saved posterior raw samples to: pipeline_results/regular_model/01_baseline/posterior_stage1_dry_samples.npz
+[OK] Saved Pyro param store to: pipeline_results/regular_model/01_baseline/pyro_param_store.pt
+[OK] Saved run summary JSON to: pipeline_results/regular_model/01_baseline/run_summary.json
+[INFO] Training-set PPC metrics: {'MAE': 0.6799706220626831, 'RMSE': 0.8686707019805908, 'PICP_95': 0.7560975609756098}
+[B3] Stage-1 cal fold: 16 rows | test fold: 16 rows
+
+[CALIBRATION] Stage-1 dry RSSI (dBm)  n_cal=16  n_test=16  target=95%
+  Raw:      PICP=0.625  MAE=0.7704  Width=2.0577
+  Variance: PICP=1.000  s=1.890  Width=3.8885
+  Conformal: not defined (n_cal too small)
+[B3] Stage-1 dry RSSI calibration report → pipeline_results/regular_model/01_baseline/b3_calibration_report_rssi.json
+
+[MCMC-STAGE1] Chain 1/4  seed=42
+[MCMC-STAGE1] Chain 1 done in 3318.1s | divergences=21
+
+[MCMC-STAGE1] Chain 2/4  seed=43
+[MCMC-STAGE1] Chain 2 done in 3210.2s | divergences=26
+
+[MCMC-STAGE1] Chain 3/4  seed=44
+[MCMC-STAGE1] Chain 3 done in 3293.8s | divergences=18
+
+[MCMC-STAGE1] Chain 4/4  seed=45
+[MCMC-STAGE1] Chain 4 done in 3433.5s | divergences=10
+[MCMC HEALTH] chains=4 | max R-hat=1.003 | min ESS=1512 | divergences=75
+[MCMC-STAGE1] All chains done. Total time: 13256.2s | Pooled samples: 8000
+[OK] Updated run summary with MCMC comparison: pipeline_results/regular_model/01_baseline/run_summary.json
+[OK] MCMC training completed in 13256.2s
+[COMPARISON] MAE - SVI: 0.680, MCMC: 0.675
+[COMPARISON] PICP_95 - SVI: 0.756, MCMC: 0.768
+[OK] Figures saved under: pipeline_results/regular_model/01_baseline/figures
+
+==================================================================================================================================
+[DONE] Stage-1 dry baseline regression completed.
+       Posterior summary : pipeline_results/regular_model/01_baseline/posterior_stage1_dry.pt
+       Posterior samples : pipeline_results/regular_model/01_baseline/posterior_stage1_dry_samples.npz
+       Run summary JSON  : pipeline_results/regular_model/01_baseline/run_summary.json
+       Figures           : pipeline_results/regular_model/01_baseline/figures
+==================================================================================================================================
+[21:26:28] [REGULAR] Running full regression on TRAINING data...
+[21:26:28] [FULL_REG] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python full_regression_new.py --csv pipeline_results/data/wet_train.csv --stage1_posterior pipeline_results/regular_model/01_baseline/posterior_stage1_dry.pt --out_dir pipeline_results/regular_model/02_full_regression --steps 10000 --lr 0.004 --training_scheme three_phase --seed 42 --replica_M 40 --ppc_samples 1000 --svi_guide mean_field --prior_inflation 1.0 --mcmc_samples 2000 --mcmc_warmup 1000 --mcmc_chains 4 --cal_csv pipeline_results/data/wet_cal.csv --test_csv pipeline_results/data/wet_test.csv
+[21:42:44] [FULL_REG] Output: [INFO] Loaded Stage-1 posterior: pipeline_results/regular_model/01_baseline/posterior_stage1_dry.pt
+[INFO] Data import completed: 1 file(s) -> dataframe shape (172, 15)
+[INFO] DataFrame shape: (172, 15)
+[INFO] Columns: ['distance', 'antenna', 'EPC', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n', 'lambda', 'vwc', 'rssi', 'rssi_sem', 'sigma_obs_emp', 'depth', 'source_file']
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: warmup | steps=2500 | lr=0.008
+------------------------------------------------------------------------------------------------------------------------
+[warmup] step     1/2500  | ELBO:    29178.617 | Avg(100):    29178.617
+[warmup] step   251/2500  | ELBO:     5366.189 | Avg(100):     5920.268
+[warmup] step   501/2500  | ELBO:     3551.936 | Avg(100):     3748.401
+[warmup] step   751/2500  | ELBO:     3023.230 | Avg(100):     3044.515
+[warmup] step  1001/2500  | ELBO:     3020.952 | Avg(100):     3013.761
+[warmup] step  1251/2500  | ELBO:     3008.330 | Avg(100):     3012.785
+[warmup] step  1501/2500  | ELBO:     3012.932 | Avg(100):     3013.398
+[warmup] step  1751/2500  | ELBO:     3008.383 | Avg(100):     3012.169
+[warmup] step  2001/2500  | ELBO:     3010.751 | Avg(100):     3012.232
+[warmup] step  2251/2500  | ELBO:     3035.244 | Avg(100):     3013.535
+[warmup] step  2500/2500  | ELBO:     3014.131 | Avg(100):     3012.346
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: main_fit | steps=5000 | lr=0.004
+------------------------------------------------------------------------------------------------------------------------
+[main_fit] step     1/5000  | ELBO:     3012.812 | Avg(100):     3012.812
+[main_fit] step   251/5000  | ELBO:     3010.235 | Avg(100):     3013.267
+[main_fit] step   501/5000  | ELBO:     3008.662 | Avg(100):     3010.696
+[main_fit] step   751/5000  | ELBO:     3009.745 | Avg(100):     3010.649
+[main_fit] step  1001/5000  | ELBO:     3009.425 | Avg(100):     3011.670
+[main_fit] step  1251/5000  | ELBO:     3010.848 | Avg(100):     3011.856
+[main_fit] step  1501/5000  | ELBO:     3022.254 | Avg(100):     3010.659
+[main_fit] step  1751/5000  | ELBO:     3016.075 | Avg(100):     3010.734
+[main_fit] step  2001/5000  | ELBO:     3011.301 | Avg(100):     3010.974
+[main_fit] step  2251/5000  | ELBO:     3009.215 | Avg(100):     3011.802
+[main_fit] step  2501/5000  | ELBO:     3015.663 | Avg(100):     3012.259
+[main_fit] step  2751/5000  | ELBO:     3007.451 | Avg(100):     3012.295
+[main_fit] step  3001/5000  | ELBO:     3015.499 | Avg(100):     3011.030
+[main_fit] step  3251/5000  | ELBO:     3008.411 | Avg(100):     3012.669
+[main_fit] step  3501/5000  | ELBO:     3011.828 | Avg(100):     3011.190
+[main_fit] step  3751/5000  | ELBO:     3012.338 | Avg(100):     3011.192
+[main_fit] step  4001/5000  | ELBO:     3008.601 | Avg(100):     3012.727
+[main_fit] step  4251/5000  | ELBO:     3065.368 | Avg(100):     3011.664
+[main_fit] step  4501/5000  | ELBO:     3008.012 | Avg(100):     3011.056
+[main_fit] step  4751/5000  | ELBO:     3010.796 | Avg(100):     3010.855
+[main_fit] step  5000/5000  | ELBO:     3009.544 | Avg(100):     3011.586
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: fine_tune | steps=2500 | lr=0.0016
+------------------------------------------------------------------------------------------------------------------------
+[fine_tune] step     1/2500  | ELBO:     3008.845 | Avg(100):     3008.845
+[fine_tune] step   251/2500  | ELBO:     3009.202 | Avg(100):     3010.620
+[fine_tune] step   501/2500  | ELBO:     3011.353 | Avg(100):     3010.688
+[fine_tune] step   751/2500  | ELBO:     3013.872 | Avg(100):     3010.663
+[fine_tune] step  1001/2500  | ELBO:     3008.882 | Avg(100):     3011.310
+[fine_tune] step  1251/2500  | ELBO:     3009.880 | Avg(100):     3009.945
+[fine_tune] step  1501/2500  | ELBO:     3015.393 | Avg(100):     3010.868
+[fine_tune] step  1751/2500  | ELBO:     3007.079 | Avg(100):     3010.677
+[fine_tune] step  2001/2500  | ELBO:     3020.463 | Avg(100):     3010.997
+[fine_tune] step  2251/2500  | ELBO:     3018.918 | Avg(100):     3011.284
+[fine_tune] step  2500/2500  | ELBO:     3010.445 | Avg(100):     3011.704
+[DEBUG] VWC values shape: (172,)
+[DEBUG] Delta samples shape: (1000, 172)
+[DEBUG] VWC range: 4.00 - 16.00
+[DEBUG] Unique VWC values: [np.float32(4.0), np.float32(8.0), np.float32(12.0), np.float32(16.0)]
+[INFO] Exported per-measurement delta_alpha estimates to pipeline_results/regular_model/02_full_regression/delta_alpha_direct_estimates.csv
+[INFO] Exported 172 rows (NOT grouped by VWC)
+
+[MCMC-STAGE2_DIRECT] Chain 1/4  seed=42
+[MCMC-STAGE2_DIRECT] Chain 1 done in 189.6s | divergences=0
+
+[MCMC-STAGE2_DIRECT] Chain 2/4  seed=43
+[MCMC-STAGE2_DIRECT] Chain 2 done in 211.9s | divergences=0
+
+[MCMC-STAGE2_DIRECT] Chain 3/4  seed=44
+[MCMC-STAGE2_DIRECT] Chain 3 done in 220.3s | divergences=0
+
+[MCMC-STAGE2_DIRECT] Chain 4/4  seed=45
+[MCMC-STAGE2_DIRECT] Chain 4 done in 201.5s | divergences=0
+[MCMC HEALTH] chains=4 | max R-hat=1.001 | min ESS=5778 | divergences=0
+[MCMC-STAGE2_DIRECT] All chains done  total=823.3s  pooled_samples=8000
+[DEBUG] Found delta_alpha in MCMC samples: delta_alpha_per_vwc shape=torch.Size([1000, 4])
+[OK] MCMC training completed in 823.3s
+[COMPARISON] MAE - SVI: 2.257, MCMC: 2.248
+[COMPARISON] PICP_95 - SVI: 0.448, MCMC: 0.448
+[B3] Cal fold: 32 rows | Test fold: 32 rows
+
+[CALIBRATION] Stage-2 RSSI (dBm)  n_cal=32  n_test=32  target=95%
+  Raw:      PICP=0.531  MAE=1.9767  Width=3.2400
+  Variance: PICP=0.938  s=3.357  Width=10.8773
+  Conformal:PICP=1.000  q=9.677  Width=15.9962
+[B3] Stage-2 RSSI calibration report → pipeline_results/regular_model/02_full_regression/b3_calibration_report_rssi.json
+[DEBUG] Data shapes - v: (172,), m: (172,), l: (172,), h: (172,)
+[INFO] Saved delta_alpha vs VWC plot to pipeline_results/regular_model/02_full_regression/figures/delta_alpha_direct_vs_vwc.pdf
+[DEBUG] Found MCMC delta_alpha using key: delta_alpha_direct
+[INFO] Saved delta_alpha comparison plot to pipeline_results/regular_model/02_full_regression/figures/delta_alpha_distribution_comparison.pdf
+[OK] Generated 9 plots under: pipeline_results/regular_model/02_full_regression/figures
+
+====================================================================================================================================
+[DONE] Stage-2 Direct Delta-Alpha Estimation completed.
+       Stage-1 prior used         : pipeline_results/regular_model/01_baseline/posterior_stage1_dry.pt
+       Stage-2 posterior          : pipeline_results/regular_model/02_full_regression/posterior_stage2_direct_delta_alpha.pt
+       Raw posterior samples      : pipeline_results/regular_model/02_full_regression/posterior_stage2_direct_delta_alpha_samples.npz
+       Direct Δα estimates CSV    : pipeline_results/regular_model/02_full_regression/delta_alpha_direct_estimates.csv
+       Run summary                : pipeline_results/regular_model/02_full_regression/run_summary_stage2_direct.json
+       MCMC results               : pipeline_results/regular_model/02_full_regression/mcmc_posterior_stage2_direct.pt
+       Figures                    : pipeline_results/regular_model/02_full_regression/figures
+
+[SUMMARY] Direct Δα Estimates:
+          Mean: 3.2486 ± 1.8937 Np/m
+          Range: [0.0025, 4.9175] Np/m
+          VWC range: [4.000, 16.000]
+[COMPARISON] SVI vs MCMC:
+             MAE: SVI=2.257, MCMC=2.248
+             R²:  SVI=0.838, MCMC=0.839
+             PICP_95: SVI=0.448, MCMC=0.448
+====================================================================================================================================
+[21:42:44] [REGULAR] Extracting alpha_wet data from full regression results...
+[21:42:44] [EXTRACT] Extracting alpha_wet for 172 train + 32 test samples
+[21:42:44] [EXTRACT] Using posterior file: pipeline_results/regular_model/02_full_regression/posterior_stage2_direct_delta_alpha.pt
+[21:42:44] [EXTRACT] Stage-2 posterior means per VWC level: [4.0, 8.0, 12.0, 16.0]
+[21:42:44] [EXTRACT] Extracted alpha_wet for 172 measurements (N=172 input rows)
+[21:42:44] [EXTRACT] VWC range: 4.0 - 16.0%
+[21:42:44] [EXTRACT] alpha_wet range: [0.0025, 4.9175] Np/m
+[21:42:44] [EXTRACT] Stage-2 posterior means per VWC level: [4.0, 8.0, 12.0, 16.0]
+[21:42:44] [EXTRACT] Extracted alpha_wet for 32 measurements (N=32 input rows)
+[21:42:44] [EXTRACT] VWC range: 4.0 - 16.0%
+[21:42:44] [EXTRACT] alpha_wet range: [0.0025, 4.9175] Np/m
+[21:42:44] [EXTRACT] Saved alpha_wet train data: 172 points → pipeline_results/regular_model/03_vwc_estimator/alpha_wet_vwc_train.csv
+[21:42:44] [EXTRACT] Saved alpha_wet test data: 32 points → pipeline_results/regular_model/03_vwc_estimator/alpha_wet_vwc_test.csv
+[21:42:44] [EXTRACT] Train VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16)]
+[21:42:44] [EXTRACT] Train alpha_wet range: [0.0025, 4.9175] Np/m
+[21:42:44] [REGULAR] Running VWC estimator...
+[21:42:44] [VWC_EST_REG] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python vwc_estimator.py --csv pipeline_results/regular_model/03_vwc_estimator/alpha_wet_vwc_train.csv --test_csv pipeline_results/regular_model/03_vwc_estimator/alpha_wet_vwc_test.csv --out_dir pipeline_results/regular_model/03_vwc_estimator --model both --primary_model quadratic --steps 4000 --lr 0.004 --porosity 0.45 --training_scheme three_phase --seed 42 --posterior_samples 5000 --prediction_samples 1000 --svi_guide mean_field --mcmc_samples 1500 --mcmc_warmup 800 --mcmc_chains 4
+[21:46:21] [VWC_EST_REG] Output: ============================================================
+VWC-ATTENUATION ESTIMATOR (STAGE 3)
+============================================================
+Porosity φ = 0.45
+[INFO] Loaded 172 alpha_wet - VWC pairs from pipeline_results/regular_model/03_vwc_estimator/alpha_wet_vwc_train.csv
+[INFO] Columns: ['vwc', 'alpha_wet', 'alpha_wet_std', 'distance', 'power_dbm', 'frequencyMHz', 'rssi', 'test_set_note']
+[INFO] VWC range: 4.000 - 16.000
+[INFO] VWC units: %
+[INFO] Alpha_wet range: 0.0025 - 4.9175 Np/m
+
+[VALIDATION] Loading test dataset from pipeline_results/regular_model/03_vwc_estimator/alpha_wet_vwc_test.csv
+[VALIDATION] Loaded 32 test samples
+
+==================================================
+TRAINING POWER MODEL
+==================================================
+[DEBUG] Raw VWC from CSV: [ 4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.]
+[DEBUG] VWC interpreted as percentage: tensor([ 4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16.])
+[DEBUG] Alpha_wet: tensor([2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00])
+[DEBUG] Saturation ratios: tensor([0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556])
+[POWER] Starting phase: warmup | steps=1000 | lr=0.008000
+[POWER-warmup] step     1/1000  | ELBO:    1419.973 | Avg(100):    1419.973
+[POWER-warmup] step   250/1000  | ELBO:     502.336 | Avg(100):     499.206
+[POWER-warmup] step   500/1000  | ELBO:     378.199 | Avg(100):     484.176
+[POWER-warmup] step   750/1000  | ELBO:     402.067 | Avg(100):     527.419
+[POWER-warmup] step  1000/1000  | ELBO:     497.281 | Avg(100):     555.710
+[POWER] Starting phase: main_fit | steps=2400 | lr=0.004000
+[POWER-main_fit] step     1/2400  | ELBO:     496.998 | Avg(100):     496.998
+[POWER-main_fit] step   600/2400  | ELBO:     499.386 | Avg(100):     473.274
+[POWER-main_fit] step  1200/2400  | ELBO:     502.130 | Avg(100):     522.890
+[POWER-main_fit] step  1800/2400  | ELBO:     810.643 | Avg(100):     521.892
+[POWER-main_fit] step  2400/2400  | ELBO:     459.733 | Avg(100):     429.295
+[POWER] Starting phase: fine_tune | steps=600 | lr=0.001600
+[POWER-fine_tune] step     1/600   | ELBO:     365.629 | Avg(100):     365.629
+[POWER-fine_tune] step   150/600   | ELBO:     372.771 | Avg(100):     403.357
+[POWER-fine_tune] step   300/600   | ELBO:     598.498 | Avg(100):     387.196
+[POWER-fine_tune] step   450/600   | ELBO:     291.890 | Avg(100):     366.673
+[POWER-fine_tune] step   600/600   | ELBO:     498.449 | Avg(100):     347.102
+[POWER-SVI] k=7.4151 ± 1.5280, p=1.567 ± 0.151
+
+[MCMC-VWC] Chain 1/4  seed=42
+[MCMC-VWC] Chain 1 done in 13.9s | divergences=0
+
+[MCMC-VWC] Chain 2/4  seed=43
+[MCMC-VWC] Chain 2 done in 29.7s | divergences=0
+
+[MCMC-VWC] Chain 3/4  seed=44
+[MCMC-VWC] Chain 3 done in 13.8s | divergences=0
+
+[MCMC-VWC] Chain 4/4  seed=45
+[MCMC-VWC] Chain 4 done in 13.6s | divergences=0
+[MCMC HEALTH] chains=4 | max R-hat=1.001 | min ESS=2833 | divergences=0
+[POWER-MCMC] k=10.1555, p=1.039
+
+[VALIDATION] Evaluating POWER model on test data...
+[VALIDATION] Running SVI validation...
+[VALIDATION] SVI Test VWC RMSE: 2.134%
+[VALIDATION] SVI Test VWC R²: 0.772
+[VALIDATION] SVI Test Alpha RMSE: 1.0225 Np/m
+[VALIDATION] SVI Test Alpha R²: 0.724
+[VALIDATION] Running MCMC validation...
+[VALIDATION] MCMC Test VWC RMSE: 1.541%
+[VALIDATION] MCMC Test VWC R²: 0.881
+[VALIDATION] MCMC Test PICP (90%): 0.312
+[VALIDATION] MCMC Test NLPD: 80.570
+[VALIDATION] MCMC Test Alpha RMSE: 0.5327 Np/m
+[VALIDATION] MCMC Test Alpha R²: 0.925
+[POWER] SVI VWC RMSE: 2.109%
+[POWER] MCMC VWC RMSE: 1.488%
+
+==================================================
+TRAINING QUADRATIC MODEL
+==================================================
+[DEBUG] Raw VWC from CSV: [ 4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.]
+[DEBUG] VWC interpreted as percentage: tensor([ 4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16.])
+[DEBUG] Alpha_wet: tensor([2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03,
+        2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 2.4539e-03, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00, 3.3665e+00,
+        3.3665e+00, 3.3665e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00, 4.4536e+00,
+        4.4536e+00, 4.4536e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00,
+        4.9175e+00, 4.9175e+00, 4.9175e+00, 4.9175e+00])
+[DEBUG] Saturation ratios: tensor([0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556])
+[QUADRATIC] Starting phase: warmup | steps=1000 | lr=0.008000
+[QUADRATIC-warmup] step     1/1000  | ELBO:    1426.587 | Avg(100):    1426.587
+[QUADRATIC-warmup] step   250/1000  | ELBO:     475.505 | Avg(100):     477.171
+[QUADRATIC-warmup] step   500/1000  | ELBO:     424.124 | Avg(100):     436.518
+[QUADRATIC-warmup] step   750/1000  | ELBO:     366.397 | Avg(100):     391.894
+[QUADRATIC-warmup] step  1000/1000  | ELBO:     335.368 | Avg(100):     334.455
+[QUADRATIC] Starting phase: main_fit | steps=2400 | lr=0.004000
+[QUADRATIC-main_fit] step     1/2400  | ELBO:     314.911 | Avg(100):     314.911
+[QUADRATIC-main_fit] step   600/2400  | ELBO:     262.917 | Avg(100):     256.394
+[QUADRATIC-main_fit] step  1200/2400  | ELBO:     229.695 | Avg(100):     228.143
+[QUADRATIC-main_fit] step  1800/2400  | ELBO:     227.605 | Avg(100):     227.394
+[QUADRATIC-main_fit] step  2400/2400  | ELBO:     227.023 | Avg(100):     226.338
+[QUADRATIC] Starting phase: fine_tune | steps=600 | lr=0.001600
+[QUADRATIC-fine_tune] step     1/600   | ELBO:     226.978 | Avg(100):     226.978
+[QUADRATIC-fine_tune] step   150/600   | ELBO:     226.546 | Avg(100):     226.645
+[QUADRATIC-fine_tune] step   300/600   | ELBO:     229.972 | Avg(100):     226.663
+[QUADRATIC-fine_tune] step   450/600   | ELBO:     226.440 | Avg(100):     226.400
+[QUADRATIC-fine_tune] step   600/600   | ELBO:     226.484 | Avg(100):     226.237
+[QUAD-SVI] a1=12.657 ± 0.287
+[QUAD-SVI] a2=8.338 ± 1.000
+
+[MCMC-VWC] Chain 1/4  seed=42
+[MCMC-VWC] Chain 1 done in 22.0s | divergences=0
+
+[MCMC-VWC] Chain 2/4  seed=43
+[MCMC-VWC] Chain 2 done in 24.7s | divergences=0
+
+[MCMC-VWC] Chain 3/4  seed=44
+[MCMC-VWC] Chain 3 done in 24.5s | divergences=0
+
+[MCMC-VWC] Chain 4/4  seed=45
+[MCMC-VWC] Chain 4 done in 23.2s | divergences=0
+[MCMC HEALTH] chains=4 | max R-hat=1.002 | min ESS=1841 | divergences=0
+[QUAD-MCMC] a1=14.912, a2=0.405
+
+[VALIDATION] Evaluating QUADRATIC model on test data...
+[VALIDATION] Running SVI validation...
+[VALIDATION] SVI Test VWC RMSE: 2.483%
+[VALIDATION] SVI Test VWC R²: 0.691
+[VALIDATION] SVI Test Alpha RMSE: 0.8158 Np/m
+[VALIDATION] SVI Test Alpha R²: 0.824
+[VALIDATION] Running MCMC validation...
+[VALIDATION] MCMC Test VWC RMSE: 2.404%
+[VALIDATION] MCMC Test VWC R²: 0.710
+[VALIDATION] MCMC Test PICP (90%): 0.000
+[VALIDATION] MCMC Test NLPD: 6398961.500
+[VALIDATION] MCMC Test Alpha RMSE: 0.8016 Np/m
+[VALIDATION] MCMC Test Alpha R²: 0.830
+[QUADRATIC] SVI Alpha RMSE: 0.8156 Np/m
+[QUADRATIC] SVI VWC RMSE: 2.478%
+[QUADRATIC] MCMC Alpha RMSE: 0.7977 Np/m
+[QUADRATIC] MCMC VWC RMSE: 2.392%
+
+[VALIDATION] Generating validation plots...
+[VALIDATION] Checking power: test_data=present
+[VALIDATION] Generating plots for power...
+[VALIDATION] Generating validation plots for power...
+[VALIDATION] Checking quadratic: test_data=present
+[VALIDATION] Generating plots for quadratic...
+[VALIDATION] Generating validation plots for quadratic...
+
+[PLOTS] Generating comprehensive plots...
+[PLOTS] Generated comprehensive plots in: pipeline_results/regular_model/03_vwc_estimator/figures
+
+============================================================
+VALIDATION RESULTS
+============================================================
+
+POWER TEST RESULTS:
+  SVI Test VWC RMSE: 2.134%
+  SVI Test VWC R²: 0.772
+  SVI Test Alpha RMSE: 1.0225 Np/m
+  SVI Test Alpha R²: 0.724
+  MCMC Test VWC RMSE: 1.541%
+  MCMC Test VWC R²: 0.881
+  MCMC Test Alpha RMSE: 0.5327 Np/m
+  MCMC Test Alpha R²: 0.925
+
+QUADRATIC TEST RESULTS:
+  SVI Test VWC RMSE: 2.483%
+  SVI Test VWC R²: 0.691
+  SVI Test Alpha RMSE: 0.8158 Np/m
+  SVI Test Alpha R²: 0.824
+  MCMC Test VWC RMSE: 2.404%
+  MCMC Test VWC R²: 0.710
+  MCMC Test Alpha RMSE: 0.8016 Np/m
+  MCMC Test Alpha R²: 0.830
+
+============================================================
+TRAINING COMPLETED SUCCESSFULLY!
+============================================================
+
+POWER MODEL RESULTS:
+  SVI VWC RMSE: 2.109%
+  SVI Final Loss: 498.449
+  MCMC VWC RMSE: 1.488%
+
+QUADRATIC MODEL RESULTS:
+  SVI VWC RMSE: 2.478%
+  SVI Alpha RMSE: 0.8156 Np/m
+  SVI Final Loss: 226.484
+  MCMC VWC RMSE: 2.392%
+  MCMC Alpha RMSE: 0.7977 Np/m
+
+Results saved to: pipeline_results/regular_model/03_vwc_estimator
+Figures saved to: pipeline_results/regular_model/03_vwc_estimator/figures/home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/backend/vwc_estimator/vwc_estimator.py:53: UserWarning: The given NumPy array is not writable, and PyTorch does not support non-writable tensors. This means writing to this tensor will result in undefined behavior. You may want to copy the array to protect its data or make it writable before converting it to a tensor. This type of warning will be suppressed for the rest of this program. (Triggered internally at /pytorch/torch/csrc/utils/tensor_numpy.cpp:213.)
+  return torch.as_tensor(x, dtype=dtype)
+
+[21:46:21] [REGULAR] Evaluating regular pipeline on TEST data...
+[21:46:21] [REGULAR_TEST] Evaluating regular pipeline on test data...
+[21:46:21] [TEST_EVAL] Evaluating full_regression on 32 test samples
+[21:46:21] [TEST_EVAL] Evaluating VWC estimator on 32 test samples
+[21:46:21] [TEST_EVAL] VWC payload keys: ['model_type', 'parameters', 'posterior', 'metrics', 'porosity']
+[21:46:21] [REGULAR_TEST] Completed evaluations: ['full_regression', 'vwc_estimator']
+[21:46:21] [REGULAR_TEST] Test results saved to: pipeline_results/regular_model/03_vwc_estimator/test_evaluation.json
+[21:46:21] [PIPELINE] Completed REGULAR_PIPELINE in 14641.9s
+[21:46:21] [MAIN] Skipping differential model pipeline
+[21:46:21] [PIPELINE] Starting LOVO_EVALUATION...
+[21:46:21] [LOVO] LOVO wet dataset: 204 rows
+[21:46:21] [LOVO] NOTE: LOVO reuses the existing Stage-1 posterior. Ensure it was generated AFTER the path-loss fix (loss_freq = 40*log10(4pi/lam), no beta). Re-run with --eval_mode both or run baseline_regression.py separately if the posterior predates that fix.
+
+[LOVO] 4 levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16)]
+[LOVO] Stage-2 SVI steps=10000, Stage-3 SVI steps=4000
+
+[LOVO] Fold held-out=4% | train levels=[np.int64(8), np.int64(12), np.int64(16)] | N_train=155 N_test=49
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: warmup | steps=2500 | lr=0.008
+------------------------------------------------------------------------------------------------------------------------
+[warmup] step     1/2500  | ELBO:    33904.658 | Avg(100):    33904.658
+[warmup] step   251/2500  | ELBO:     4513.164 | Avg(100):     5300.872
+[warmup] step   501/2500  | ELBO:     2691.308 | Avg(100):     2992.700
+[warmup] step   751/2500  | ELBO:     2137.438 | Avg(100):     2174.190
+[warmup] step  1001/2500  | ELBO:     2118.258 | Avg(100):     2121.560
+[warmup] step  1251/2500  | ELBO:     2115.760 | Avg(100):     2120.889
+[warmup] step  1501/2500  | ELBO:     2131.457 | Avg(100):     2119.417
+[warmup] step  1751/2500  | ELBO:     2117.669 | Avg(100):     2119.711
+[warmup] step  2001/2500  | ELBO:     2121.565 | Avg(100):     2119.371
+[warmup] step  2251/2500  | ELBO:     2111.442 | Avg(100):     2119.944
+[warmup] step  2500/2500  | ELBO:     2119.228 | Avg(100):     2119.042
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: main_fit | steps=5000 | lr=0.004
+------------------------------------------------------------------------------------------------------------------------
+[main_fit] step     1/5000  | ELBO:     2124.921 | Avg(100):     2124.921
+[main_fit] step   251/5000  | ELBO:     2128.027 | Avg(100):     2118.860
+[main_fit] step   501/5000  | ELBO:     2122.556 | Avg(100):     2117.388
+[main_fit] step   751/5000  | ELBO:     2113.000 | Avg(100):     2117.832
+[main_fit] step  1001/5000  | ELBO:     2115.226 | Avg(100):     2117.766
+[main_fit] step  1251/5000  | ELBO:     2114.044 | Avg(100):     2117.551
+[main_fit] step  1501/5000  | ELBO:     2114.929 | Avg(100):     2118.499
+[main_fit] step  1751/5000  | ELBO:     2113.760 | Avg(100):     2117.887
+[main_fit] step  2001/5000  | ELBO:     2113.359 | Avg(100):     2117.305
+[main_fit] step  2251/5000  | ELBO:     2113.236 | Avg(100):     2117.121
+[main_fit] step  2501/5000  | ELBO:     2116.682 | Avg(100):     2118.421
+[main_fit] step  2751/5000  | ELBO:     2120.247 | Avg(100):     2118.540
+[main_fit] step  3001/5000  | ELBO:     2112.381 | Avg(100):     2118.152
+[main_fit] step  3251/5000  | ELBO:     2116.529 | Avg(100):     2118.009
+[main_fit] step  3501/5000  | ELBO:     2117.676 | Avg(100):     2117.902
+[main_fit] step  3751/5000  | ELBO:     2117.772 | Avg(100):     2118.735
+[main_fit] step  4001/5000  | ELBO:     2113.045 | Avg(100):     2119.989
+[main_fit] step  4251/5000  | ELBO:     2124.846 | Avg(100):     2118.035
+[main_fit] step  4501/5000  | ELBO:     2116.187 | Avg(100):     2118.420
+[main_fit] step  4751/5000  | ELBO:     2118.237 | Avg(100):     2117.928
+[main_fit] step  5000/5000  | ELBO:     2125.677 | Avg(100):     2117.198
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: fine_tune | steps=2500 | lr=0.0016
+------------------------------------------------------------------------------------------------------------------------
+[fine_tune] step     1/2500  | ELBO:     2113.977 | Avg(100):     2113.977
+[fine_tune] step   251/2500  | ELBO:     2129.936 | Avg(100):     2116.950
+[fine_tune] step   501/2500  | ELBO:     2116.272 | Avg(100):     2117.750
+[fine_tune] step   751/2500  | ELBO:     2114.568 | Avg(100):     2116.859
+[fine_tune] step  1001/2500  | ELBO:     2115.760 | Avg(100):     2117.214
+[fine_tune] step  1251/2500  | ELBO:     2116.000 | Avg(100):     2117.065
+[fine_tune] step  1501/2500  | ELBO:     2118.147 | Avg(100):     2116.559
+[fine_tune] step  1751/2500  | ELBO:     2114.418 | Avg(100):     2118.171
+[fine_tune] step  2001/2500  | ELBO:     2115.582 | Avg(100):     2117.225
+[fine_tune] step  2251/2500  | ELBO:     2113.056 | Avg(100):     2116.841
+[fine_tune] step  2500/2500  | ELBO:     2113.639 | Avg(100):     2117.277
+[DEBUG] Raw VWC from CSV: [ 8. 12. 16.]
+[DEBUG] VWC interpreted as percentage: tensor([ 8., 12., 16.])
+[DEBUG] Alpha_wet: tensor([5.8536, 6.7175, 7.1391])
+[DEBUG] Saturation ratios: tensor([0.1778, 0.2667, 0.3556])
+[QUADRATIC] Starting phase: warmup | steps=1000 | lr=0.008000
+[QUADRATIC-warmup] step     1/1000  | ELBO:      81.447 | Avg(100):      81.447
+[QUADRATIC-warmup] step   250/1000  | ELBO:      31.925 | Avg(100):      32.156
+[QUADRATIC-warmup] step   500/1000  | ELBO:      26.303 | Avg(100):      28.122
+[QUADRATIC-warmup] step   750/1000  | ELBO:      22.265 | Avg(100):      25.896
+[QUADRATIC-warmup] step  1000/1000  | ELBO:      23.834 | Avg(100):      23.723
+[QUADRATIC] Starting phase: main_fit | steps=2400 | lr=0.004000
+[QUADRATIC-main_fit] step     1/2400  | ELBO:      24.127 | Avg(100):      24.127
+[QUADRATIC-main_fit] step   600/2400  | ELBO:      23.576 | Avg(100):      21.214
+[QUADRATIC-main_fit] step  1200/2400  | ELBO:      23.421 | Avg(100):      18.745
+[QUADRATIC-main_fit] step  1800/2400  | ELBO:      12.056 | Avg(100):      16.785
+[QUADRATIC-main_fit] step  2400/2400  | ELBO:      18.667 | Avg(100):      15.312
+[QUADRATIC] Starting phase: fine_tune | steps=600 | lr=0.001600
+[QUADRATIC-fine_tune] step     1/600   | ELBO:      15.441 | Avg(100):      15.441
+[QUADRATIC-fine_tune] step   150/600   | ELBO:      16.192 | Avg(100):      15.229
+[QUADRATIC-fine_tune] step   300/600   | ELBO:      15.175 | Avg(100):      15.294
+[QUADRATIC-fine_tune] step   450/600   | ELBO:      14.098 | Avg(100):      14.634
+[QUADRATIC-fine_tune] step   600/600   | ELBO:      10.715 | Avg(100):      14.494
+[held_out_warmup] step     1/2500  | ELBO:     7754.190 | Avg(100):     7754.190
+[held_out_warmup] step   251/2500  | ELBO:     2193.257 | Avg(100):     2653.697
+[held_out_warmup] step   501/2500  | ELBO:      877.971 | Avg(100):      979.129
+[held_out_warmup] step   751/2500  | ELBO:      348.750 | Avg(100):      370.078
+[held_out_warmup] step  1001/2500  | ELBO:      347.192 | Avg(100):      349.553
+[held_out_warmup] step  1251/2500  | ELBO:      348.586 | Avg(100):      349.762
+[held_out_warmup] step  1501/2500  | ELBO:      347.169 | Avg(100):      350.544
+[held_out_warmup] step  1751/2500  | ELBO:      349.376 | Avg(100):      349.292
+[held_out_warmup] step  2001/2500  | ELBO:      347.923 | Avg(100):      351.156
+[held_out_warmup] step  2251/2500  | ELBO:      347.916 | Avg(100):      349.150
+[held_out_warmup] step  2500/2500  | ELBO:      353.354 | Avg(100):      349.816
+[held_out_main_fit] step     1/5000  | ELBO:      345.140 | Avg(100):      345.140
+[held_out_main_fit] step   251/5000  | ELBO:      348.183 | Avg(100):      350.137
+[held_out_main_fit] step   501/5000  | ELBO:      356.285 | Avg(100):      349.351
+[held_out_main_fit] step   751/5000  | ELBO:      348.226 | Avg(100):      349.399
+[held_out_main_fit] step  1001/5000  | ELBO:      347.370 | Avg(100):      348.660
+[held_out_main_fit] step  1251/5000  | ELBO:      347.843 | Avg(100):      349.724
+[held_out_main_fit] step  1501/5000  | ELBO:      358.387 | Avg(100):      348.804
+[held_out_main_fit] step  1751/5000  | ELBO:      347.694 | Avg(100):      349.533
+[held_out_main_fit] step  2001/5000  | ELBO:      348.771 | Avg(100):      349.712
+[held_out_main_fit] step  2251/5000  | ELBO:      354.325 | Avg(100):      349.098
+[held_out_main_fit] step  2501/5000  | ELBO:      347.314 | Avg(100):      348.276
+[held_out_main_fit] step  2751/5000  | ELBO:      347.898 | Avg(100):      349.623
+[held_out_main_fit] step  3001/5000  | ELBO:      346.674 | Avg(100):      349.425
+[held_out_main_fit] step  3251/5000  | ELBO:      346.631 | Avg(100):      350.325
+[held_out_main_fit] step  3501/5000  | ELBO:      352.520 | Avg(100):      349.217
+[held_out_main_fit] step  3751/5000  | ELBO:      349.018 | Avg(100):      348.587
+[held_out_main_fit] step  4001/5000  | ELBO:      349.523 | Avg(100):      348.794
+[held_out_main_fit] step  4251/5000  | ELBO:      350.625 | Avg(100):      349.032
+[held_out_main_fit] step  4501/5000  | ELBO:      347.930 | Avg(100):      349.660
+[held_out_main_fit] step  4751/5000  | ELBO:      347.362 | Avg(100):      349.326
+[held_out_main_fit] step  5000/5000  | ELBO:      357.376 | Avg(100):      349.078
+[held_out_fine_tune] step     1/2500  | ELBO:      345.241 | Avg(100):      345.241
+[held_out_fine_tune] step   251/2500  | ELBO:      346.912 | Avg(100):      348.876
+[held_out_fine_tune] step   501/2500  | ELBO:      348.054 | Avg(100):      348.917
+[held_out_fine_tune] step   751/2500  | ELBO:      344.765 | Avg(100):      348.748
+[held_out_fine_tune] step  1001/2500  | ELBO:      351.485 | Avg(100):      349.167
+[held_out_fine_tune] step  1251/2500  | ELBO:      349.203 | Avg(100):      349.852
+[held_out_fine_tune] step  1501/2500  | ELBO:      348.474 | Avg(100):      348.806
+[held_out_fine_tune] step  1751/2500  | ELBO:      347.815 | Avg(100):      349.385
+[held_out_fine_tune] step  2001/2500  | ELBO:      348.317 | Avg(100):      349.895
+[held_out_fine_tune] step  2251/2500  | ELBO:      347.422 | Avg(100):      348.482
+[held_out_fine_tune] step  2500/2500  | ELBO:      344.969 | Avg(100):      349.085
+[LOVO] Fold 4%: pred=4.14±0.75% true=4% err=0.14% time=146s
+
+[LOVO] Fold held-out=8% | train levels=[np.int64(4), np.int64(12), np.int64(16)] | N_train=159 N_test=45
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: warmup | steps=2500 | lr=0.008
+------------------------------------------------------------------------------------------------------------------------
+[warmup] step     1/2500  | ELBO:    28310.185 | Avg(100):    28310.185
+[warmup] step   251/2500  | ELBO:     4703.662 | Avg(100):     5462.714
+[warmup] step   501/2500  | ELBO:     2986.000 | Avg(100):     3246.001
+[warmup] step   751/2500  | ELBO:     2534.057 | Avg(100):     2556.850
+[warmup] step  1001/2500  | ELBO:     2525.337 | Avg(100):     2527.344
+[warmup] step  1251/2500  | ELBO:     2522.716 | Avg(100):     2526.452
+[warmup] step  1501/2500  | ELBO:     2521.297 | Avg(100):     2524.583
+[warmup] step  1751/2500  | ELBO:     2522.087 | Avg(100):     2526.427
+[warmup] step  2001/2500  | ELBO:     2527.058 | Avg(100):     2524.924
+[warmup] step  2251/2500  | ELBO:     2519.658 | Avg(100):     2525.851
+[warmup] step  2500/2500  | ELBO:     2520.262 | Avg(100):     2525.827
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: main_fit | steps=5000 | lr=0.004
+------------------------------------------------------------------------------------------------------------------------
+[main_fit] step     1/5000  | ELBO:     2521.756 | Avg(100):     2521.756
+[main_fit] step   251/5000  | ELBO:     2531.600 | Avg(100):     2524.485
+[main_fit] step   501/5000  | ELBO:     2530.887 | Avg(100):     2523.328
+[main_fit] step   751/5000  | ELBO:     2519.109 | Avg(100):     2523.608
+[main_fit] step  1001/5000  | ELBO:     2522.674 | Avg(100):     2524.169
+[main_fit] step  1251/5000  | ELBO:     2521.063 | Avg(100):     2523.876
+[main_fit] step  1501/5000  | ELBO:     2518.960 | Avg(100):     2524.865
+[main_fit] step  1751/5000  | ELBO:     2519.465 | Avg(100):     2523.660
+[main_fit] step  2001/5000  | ELBO:     2521.417 | Avg(100):     2523.477
+[main_fit] step  2251/5000  | ELBO:     2519.300 | Avg(100):     2523.513
+[main_fit] step  2501/5000  | ELBO:     2520.485 | Avg(100):     2524.299
+[main_fit] step  2751/5000  | ELBO:     2526.952 | Avg(100):     2524.419
+[main_fit] step  3001/5000  | ELBO:     2520.621 | Avg(100):     2524.239
+[main_fit] step  3251/5000  | ELBO:     2522.795 | Avg(100):     2524.444
+[main_fit] step  3501/5000  | ELBO:     2522.093 | Avg(100):     2524.013
+[main_fit] step  3751/5000  | ELBO:     2526.181 | Avg(100):     2524.515
+[main_fit] step  4001/5000  | ELBO:     2520.150 | Avg(100):     2525.847
+[main_fit] step  4251/5000  | ELBO:     2531.118 | Avg(100):     2524.238
+[main_fit] step  4501/5000  | ELBO:     2521.959 | Avg(100):     2524.408
+[main_fit] step  4751/5000  | ELBO:     2524.928 | Avg(100):     2524.205
+[main_fit] step  5000/5000  | ELBO:     2531.428 | Avg(100):     2523.067
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: fine_tune | steps=2500 | lr=0.0016
+------------------------------------------------------------------------------------------------------------------------
+[fine_tune] step     1/2500  | ELBO:     2519.615 | Avg(100):     2519.615
+[fine_tune] step   251/2500  | ELBO:     2533.560 | Avg(100):     2522.932
+[fine_tune] step   501/2500  | ELBO:     2522.296 | Avg(100):     2523.551
+[fine_tune] step   751/2500  | ELBO:     2520.318 | Avg(100):     2522.916
+[fine_tune] step  1001/2500  | ELBO:     2521.860 | Avg(100):     2523.381
+[fine_tune] step  1251/2500  | ELBO:     2521.114 | Avg(100):     2523.385
+[fine_tune] step  1501/2500  | ELBO:     2525.191 | Avg(100):     2522.742
+[fine_tune] step  1751/2500  | ELBO:     2522.008 | Avg(100):     2524.044
+[fine_tune] step  2001/2500  | ELBO:     2522.816 | Avg(100):     2523.384
+[fine_tune] step  2251/2500  | ELBO:     2520.272 | Avg(100):     2522.802
+[fine_tune] step  2500/2500  | ELBO:     2518.878 | Avg(100):     2523.358
+[DEBUG] Raw VWC from CSV: [ 4. 12. 16.]
+[DEBUG] VWC interpreted as percentage: tensor([ 4., 12., 16.])
+[DEBUG] Alpha_wet: tensor([1.7970, 6.8338, 7.2719])
+[DEBUG] Saturation ratios: tensor([0.0889, 0.2667, 0.3556])
+[QUADRATIC] Starting phase: warmup | steps=1000 | lr=0.008000
+[QUADRATIC-warmup] step     1/1000  | ELBO:      67.186 | Avg(100):      67.186
+[QUADRATIC-warmup] step   250/1000  | ELBO:      29.029 | Avg(100):      29.368
+[QUADRATIC-warmup] step   500/1000  | ELBO:      23.333 | Avg(100):      25.234
+[QUADRATIC-warmup] step   750/1000  | ELBO:      19.241 | Avg(100):      22.935
+[QUADRATIC-warmup] step  1000/1000  | ELBO:      20.770 | Avg(100):      20.731
+[QUADRATIC] Starting phase: main_fit | steps=2400 | lr=0.004000
+[QUADRATIC-main_fit] step     1/2400  | ELBO:      21.049 | Avg(100):      21.049
+[QUADRATIC-main_fit] step   600/2400  | ELBO:      20.814 | Avg(100):      18.249
+[QUADRATIC-main_fit] step  1200/2400  | ELBO:      20.811 | Avg(100):      15.827
+[QUADRATIC-main_fit] step  1800/2400  | ELBO:       9.285 | Avg(100):      13.855
+[QUADRATIC-main_fit] step  2400/2400  | ELBO:      15.610 | Avg(100):      12.261
+[QUADRATIC] Starting phase: fine_tune | steps=600 | lr=0.001600
+[QUADRATIC-fine_tune] step     1/600   | ELBO:      12.276 | Avg(100):      12.276
+[QUADRATIC-fine_tune] step   150/600   | ELBO:      12.754 | Avg(100):      12.152
+[QUADRATIC-fine_tune] step   300/600   | ELBO:      12.464 | Avg(100):      12.257
+[QUADRATIC-fine_tune] step   450/600   | ELBO:      10.548 | Avg(100):      11.558
+[QUADRATIC-fine_tune] step   600/600   | ELBO:       8.023 | Avg(100):      11.487
+[held_out_warmup] step     1/2500  | ELBO:    12821.571 | Avg(100):    12821.571
+[held_out_warmup] step   251/2500  | ELBO:     2617.608 | Avg(100):     3310.290
+[held_out_warmup] step   501/2500  | ELBO:     1161.916 | Avg(100):     1292.025
+[held_out_warmup] step   751/2500  | ELBO:      577.341 | Avg(100):      612.646
+[held_out_warmup] step  1001/2500  | ELBO:      571.408 | Avg(100):      577.697
+[held_out_warmup] step  1251/2500  | ELBO:      576.499 | Avg(100):      577.191
+[held_out_warmup] step  1501/2500  | ELBO:      577.776 | Avg(100):      577.189
+[held_out_warmup] step  1751/2500  | ELBO:      573.189 | Avg(100):      576.577
+[held_out_warmup] step  2001/2500  | ELBO:      579.628 | Avg(100):      577.401
+[held_out_warmup] step  2251/2500  | ELBO:      572.269 | Avg(100):      575.737
+[held_out_warmup] step  2500/2500  | ELBO:      572.850 | Avg(100):      576.217
+[held_out_main_fit] step     1/5000  | ELBO:      573.823 | Avg(100):      573.823
+[held_out_main_fit] step   251/5000  | ELBO:      576.086 | Avg(100):      575.981
+[held_out_main_fit] step   501/5000  | ELBO:      582.792 | Avg(100):      575.549
+[held_out_main_fit] step   751/5000  | ELBO:      574.454 | Avg(100):      575.879
+[held_out_main_fit] step  1001/5000  | ELBO:      574.870 | Avg(100):      575.159
+[held_out_main_fit] step  1251/5000  | ELBO:      575.112 | Avg(100):      576.154
+[held_out_main_fit] step  1501/5000  | ELBO:      585.099 | Avg(100):      575.308
+[held_out_main_fit] step  1751/5000  | ELBO:      573.956 | Avg(100):      575.685
+[held_out_main_fit] step  2001/5000  | ELBO:      577.922 | Avg(100):      575.434
+[held_out_main_fit] step  2251/5000  | ELBO:      580.258 | Avg(100):      575.069
+[held_out_main_fit] step  2501/5000  | ELBO:      575.465 | Avg(100):      574.595
+[held_out_main_fit] step  2751/5000  | ELBO:      575.218 | Avg(100):      575.366
+[held_out_main_fit] step  3001/5000  | ELBO:      573.049 | Avg(100):      575.368
+[held_out_main_fit] step  3251/5000  | ELBO:      572.839 | Avg(100):      576.702
+[held_out_main_fit] step  3501/5000  | ELBO:      582.068 | Avg(100):      575.391
+[held_out_main_fit] step  3751/5000  | ELBO:      573.884 | Avg(100):      574.836
+[held_out_main_fit] step  4001/5000  | ELBO:      575.395 | Avg(100):      574.848
+[held_out_main_fit] step  4251/5000  | ELBO:      581.594 | Avg(100):      575.645
+[held_out_main_fit] step  4501/5000  | ELBO:      573.593 | Avg(100):      576.042
+[held_out_main_fit] step  4751/5000  | ELBO:      573.155 | Avg(100):      575.538
+[held_out_main_fit] step  5000/5000  | ELBO:      583.567 | Avg(100):      575.239
+[held_out_fine_tune] step     1/2500  | ELBO:      571.696 | Avg(100):      571.696
+[held_out_fine_tune] step   251/2500  | ELBO:      572.806 | Avg(100):      574.852
+[held_out_fine_tune] step   501/2500  | ELBO:      573.747 | Avg(100):      574.917
+[held_out_fine_tune] step   751/2500  | ELBO:      570.347 | Avg(100):      574.616
+[held_out_fine_tune] step  1001/2500  | ELBO:      578.063 | Avg(100):      575.218
+[held_out_fine_tune] step  1251/2500  | ELBO:      574.333 | Avg(100):      576.124
+[held_out_fine_tune] step  1501/2500  | ELBO:      573.732 | Avg(100):      574.791
+[held_out_fine_tune] step  1751/2500  | ELBO:      575.282 | Avg(100):      575.203
+[held_out_fine_tune] step  2001/2500  | ELBO:      575.602 | Avg(100):      575.724
+[held_out_fine_tune] step  2251/2500  | ELBO:      572.544 | Avg(100):      574.448
+[held_out_fine_tune] step  2500/2500  | ELBO:      571.000 | Avg(100):      575.130
+[LOVO] Fold 8%: pred=17.00±3.22% true=8% err=9.00% time=145s
+
+[LOVO] Fold held-out=12% | train levels=[np.int64(4), np.int64(8), np.int64(16)] | N_train=140 N_test=64
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: warmup | steps=2500 | lr=0.008
+------------------------------------------------------------------------------------------------------------------------
+[warmup] step     1/2500  | ELBO:    23069.525 | Avg(100):    23069.525
+[warmup] step   251/2500  | ELBO:     4207.152 | Avg(100):     4970.264
+[warmup] step   501/2500  | ELBO:     2361.704 | Avg(100):     2638.215
+[warmup] step   751/2500  | ELBO:     1926.980 | Avg(100):     1946.012
+[warmup] step  1001/2500  | ELBO:     1904.821 | Avg(100):     1907.377
+[warmup] step  1251/2500  | ELBO:     1901.840 | Avg(100):     1905.467
+[warmup] step  1501/2500  | ELBO:     1899.056 | Avg(100):     1903.656
+[warmup] step  1751/2500  | ELBO:     1904.716 | Avg(100):     1906.545
+[warmup] step  2001/2500  | ELBO:     1903.968 | Avg(100):     1903.295
+[warmup] step  2251/2500  | ELBO:     1898.440 | Avg(100):     1904.746
+[warmup] step  2500/2500  | ELBO:     1901.579 | Avg(100):     1904.115
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: main_fit | steps=5000 | lr=0.004
+------------------------------------------------------------------------------------------------------------------------
+[main_fit] step     1/5000  | ELBO:     1906.517 | Avg(100):     1906.517
+[main_fit] step   251/5000  | ELBO:     1910.664 | Avg(100):     1902.907
+[main_fit] step   501/5000  | ELBO:     1912.117 | Avg(100):     1901.367
+[main_fit] step   751/5000  | ELBO:     1898.260 | Avg(100):     1902.000
+[main_fit] step  1001/5000  | ELBO:     1900.727 | Avg(100):     1901.973
+[main_fit] step  1251/5000  | ELBO:     1898.478 | Avg(100):     1902.324
+[main_fit] step  1501/5000  | ELBO:     1898.319 | Avg(100):     1903.083
+[main_fit] step  1751/5000  | ELBO:     1897.754 | Avg(100):     1902.122
+[main_fit] step  2001/5000  | ELBO:     1899.399 | Avg(100):     1901.987
+[main_fit] step  2251/5000  | ELBO:     1899.090 | Avg(100):     1901.415
+[main_fit] step  2501/5000  | ELBO:     1903.836 | Avg(100):     1902.612
+[main_fit] step  2751/5000  | ELBO:     1910.094 | Avg(100):     1902.829
+[main_fit] step  3001/5000  | ELBO:     1897.293 | Avg(100):     1902.484
+[main_fit] step  3251/5000  | ELBO:     1900.442 | Avg(100):     1902.567
+[main_fit] step  3501/5000  | ELBO:     1904.735 | Avg(100):     1902.409
+[main_fit] step  3751/5000  | ELBO:     1905.718 | Avg(100):     1903.164
+[main_fit] step  4001/5000  | ELBO:     1896.736 | Avg(100):     1904.567
+[main_fit] step  4251/5000  | ELBO:     1912.133 | Avg(100):     1902.651
+[main_fit] step  4501/5000  | ELBO:     1900.508 | Avg(100):     1902.783
+[main_fit] step  4751/5000  | ELBO:     1904.225 | Avg(100):     1902.555
+[main_fit] step  5000/5000  | ELBO:     1907.699 | Avg(100):     1901.236
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: fine_tune | steps=2500 | lr=0.0016
+------------------------------------------------------------------------------------------------------------------------
+[fine_tune] step     1/2500  | ELBO:     1898.002 | Avg(100):     1898.002
+[fine_tune] step   251/2500  | ELBO:     1914.164 | Avg(100):     1901.045
+[fine_tune] step   501/2500  | ELBO:     1900.666 | Avg(100):     1901.877
+[fine_tune] step   751/2500  | ELBO:     1897.725 | Avg(100):     1901.097
+[fine_tune] step  1001/2500  | ELBO:     1899.890 | Avg(100):     1901.581
+[fine_tune] step  1251/2500  | ELBO:     1898.790 | Avg(100):     1901.508
+[fine_tune] step  1501/2500  | ELBO:     1903.555 | Avg(100):     1900.936
+[fine_tune] step  1751/2500  | ELBO:     1899.984 | Avg(100):     1902.543
+[fine_tune] step  2001/2500  | ELBO:     1898.938 | Avg(100):     1901.736
+[fine_tune] step  2251/2500  | ELBO:     1897.388 | Avg(100):     1900.801
+[fine_tune] step  2500/2500  | ELBO:     1896.338 | Avg(100):     1901.327
+[DEBUG] Raw VWC from CSV: [ 4.  8. 16.]
+[DEBUG] VWC interpreted as percentage: tensor([ 4.,  8., 16.])
+[DEBUG] Alpha_wet: tensor([1.5653, 5.8971, 7.2677])
+[DEBUG] Saturation ratios: tensor([0.0889, 0.1778, 0.3556])
+[QUADRATIC] Starting phase: warmup | steps=1000 | lr=0.008000
+[QUADRATIC-warmup] step     1/1000  | ELBO:      60.597 | Avg(100):      60.597
+[QUADRATIC-warmup] step   250/1000  | ELBO:      27.689 | Avg(100):      28.075
+[QUADRATIC-warmup] step   500/1000  | ELBO:      22.415 | Avg(100):      24.090
+[QUADRATIC-warmup] step   750/1000  | ELBO:      18.670 | Avg(100):      21.945
+[QUADRATIC-warmup] step  1000/1000  | ELBO:      19.929 | Avg(100):      20.002
+[QUADRATIC] Starting phase: main_fit | steps=2400 | lr=0.004000
+[QUADRATIC-main_fit] step     1/2400  | ELBO:      20.456 | Avg(100):      20.456
+[QUADRATIC-main_fit] step   600/2400  | ELBO:      20.041 | Avg(100):      17.883
+[QUADRATIC-main_fit] step  1200/2400  | ELBO:      20.146 | Avg(100):      15.879
+[QUADRATIC-main_fit] step  1800/2400  | ELBO:      10.358 | Avg(100):      14.326
+[QUADRATIC-main_fit] step  2400/2400  | ELBO:      16.094 | Avg(100):      13.229
+[QUADRATIC] Starting phase: fine_tune | steps=600 | lr=0.001600
+[QUADRATIC-fine_tune] step     1/600   | ELBO:      13.387 | Avg(100):      13.387
+[QUADRATIC-fine_tune] step   150/600   | ELBO:      13.978 | Avg(100):      13.190
+[QUADRATIC-fine_tune] step   300/600   | ELBO:      13.414 | Avg(100):      13.279
+[QUADRATIC-fine_tune] step   450/600   | ELBO:      12.208 | Avg(100):      12.715
+[QUADRATIC-fine_tune] step   600/600   | ELBO:       9.611 | Avg(100):      12.630
+[held_out_warmup] step     1/2500  | ELBO:    17517.701 | Avg(100):    17517.701
+[held_out_warmup] step   251/2500  | ELBO:     3295.674 | Avg(100):     4074.276
+[held_out_warmup] step   501/2500  | ELBO:     1867.430 | Avg(100):     2000.781
+[held_out_warmup] step   751/2500  | ELBO:     1269.992 | Avg(100):     1308.908
+[held_out_warmup] step  1001/2500  | ELBO:     1266.374 | Avg(100):     1270.774
+[held_out_warmup] step  1251/2500  | ELBO:     1269.069 | Avg(100):     1270.511
+[held_out_warmup] step  1501/2500  | ELBO:     1269.995 | Avg(100):     1269.161
+[held_out_warmup] step  1751/2500  | ELBO:     1264.370 | Avg(100):     1270.639
+[held_out_warmup] step  2001/2500  | ELBO:     1273.290 | Avg(100):     1268.805
+[held_out_warmup] step  2251/2500  | ELBO:     1264.979 | Avg(100):     1267.622
+[held_out_warmup] step  2500/2500  | ELBO:     1265.563 | Avg(100):     1268.333
+[held_out_main_fit] step     1/5000  | ELBO:     1267.220 | Avg(100):     1267.220
+[held_out_main_fit] step   251/5000  | ELBO:     1267.969 | Avg(100):     1267.965
+[held_out_main_fit] step   501/5000  | ELBO:     1274.624 | Avg(100):     1267.875
+[held_out_main_fit] step   751/5000  | ELBO:     1266.821 | Avg(100):     1268.028
+[held_out_main_fit] step  1001/5000  | ELBO:     1269.152 | Avg(100):     1267.526
+[held_out_main_fit] step  1251/5000  | ELBO:     1269.357 | Avg(100):     1268.809
+[held_out_main_fit] step  1501/5000  | ELBO:     1274.671 | Avg(100):     1267.550
+[held_out_main_fit] step  1751/5000  | ELBO:     1265.071 | Avg(100):     1268.130
+[held_out_main_fit] step  2001/5000  | ELBO:     1276.659 | Avg(100):     1268.182
+[held_out_main_fit] step  2251/5000  | ELBO:     1274.382 | Avg(100):     1267.483
+[held_out_main_fit] step  2501/5000  | ELBO:     1266.726 | Avg(100):     1267.074
+[held_out_main_fit] step  2751/5000  | ELBO:     1272.208 | Avg(100):     1268.060
+[held_out_main_fit] step  3001/5000  | ELBO:     1263.817 | Avg(100):     1267.473
+[held_out_main_fit] step  3251/5000  | ELBO:     1263.917 | Avg(100):     1269.038
+[held_out_main_fit] step  3501/5000  | ELBO:     1271.808 | Avg(100):     1267.725
+[held_out_main_fit] step  3751/5000  | ELBO:     1268.891 | Avg(100):     1267.025
+[held_out_main_fit] step  4001/5000  | ELBO:     1269.466 | Avg(100):     1267.115
+[held_out_main_fit] step  4251/5000  | ELBO:     1274.771 | Avg(100):     1267.721
+[held_out_main_fit] step  4501/5000  | ELBO:     1266.101 | Avg(100):     1267.771
+[held_out_main_fit] step  4751/5000  | ELBO:     1266.250 | Avg(100):     1267.965
+[held_out_main_fit] step  5000/5000  | ELBO:     1267.302 | Avg(100):     1267.599
+[held_out_fine_tune] step     1/2500  | ELBO:     1264.246 | Avg(100):     1264.246
+[held_out_fine_tune] step   251/2500  | ELBO:     1264.578 | Avg(100):     1267.016
+[held_out_fine_tune] step   501/2500  | ELBO:     1265.617 | Avg(100):     1267.198
+[held_out_fine_tune] step   751/2500  | ELBO:     1262.896 | Avg(100):     1266.740
+[held_out_fine_tune] step  1001/2500  | ELBO:     1271.163 | Avg(100):     1266.861
+[held_out_fine_tune] step  1251/2500  | ELBO:     1267.592 | Avg(100):     1267.904
+[held_out_fine_tune] step  1501/2500  | ELBO:     1266.186 | Avg(100):     1266.966
+[held_out_fine_tune] step  1751/2500  | ELBO:     1268.279 | Avg(100):     1267.456
+[held_out_fine_tune] step  2001/2500  | ELBO:     1268.016 | Avg(100):     1267.059
+[held_out_fine_tune] step  2251/2500  | ELBO:     1264.316 | Avg(100):     1266.698
+[held_out_fine_tune] step  2500/2500  | ELBO:     1262.962 | Avg(100):     1267.303
+[LOVO] Fold 12%: pred=20.92±5.03% true=12% err=8.92% time=145s
+
+[LOVO] Fold held-out=16% | train levels=[np.int64(4), np.int64(8), np.int64(12)] | N_train=158 N_test=46
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: warmup | steps=2500 | lr=0.008
+------------------------------------------------------------------------------------------------------------------------
+[warmup] step     1/2500  | ELBO:    25502.162 | Avg(100):    25502.162
+[warmup] step   251/2500  | ELBO:     4564.250 | Avg(100):     5225.273
+[warmup] step   501/2500  | ELBO:     2845.710 | Avg(100):     3103.402
+[warmup] step   751/2500  | ELBO:     2394.622 | Avg(100):     2415.327
+[warmup] step  1001/2500  | ELBO:     2382.240 | Avg(100):     2386.254
+[warmup] step  1251/2500  | ELBO:     2384.068 | Avg(100):     2385.244
+[warmup] step  1501/2500  | ELBO:     2381.691 | Avg(100):     2383.644
+[warmup] step  1751/2500  | ELBO:     2387.288 | Avg(100):     2385.783
+[warmup] step  2001/2500  | ELBO:     2389.446 | Avg(100):     2384.593
+[warmup] step  2251/2500  | ELBO:     2379.596 | Avg(100):     2384.933
+[warmup] step  2500/2500  | ELBO:     2380.592 | Avg(100):     2384.417
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: main_fit | steps=5000 | lr=0.004
+------------------------------------------------------------------------------------------------------------------------
+[main_fit] step     1/5000  | ELBO:     2381.865 | Avg(100):     2381.865
+[main_fit] step   251/5000  | ELBO:     2390.011 | Avg(100):     2383.571
+[main_fit] step   501/5000  | ELBO:     2391.544 | Avg(100):     2382.370
+[main_fit] step   751/5000  | ELBO:     2379.091 | Avg(100):     2382.794
+[main_fit] step  1001/5000  | ELBO:     2381.803 | Avg(100):     2383.258
+[main_fit] step  1251/5000  | ELBO:     2380.655 | Avg(100):     2382.933
+[main_fit] step  1501/5000  | ELBO:     2377.700 | Avg(100):     2383.726
+[main_fit] step  1751/5000  | ELBO:     2379.483 | Avg(100):     2382.600
+[main_fit] step  2001/5000  | ELBO:     2379.646 | Avg(100):     2382.649
+[main_fit] step  2251/5000  | ELBO:     2380.029 | Avg(100):     2382.343
+[main_fit] step  2501/5000  | ELBO:     2380.200 | Avg(100):     2383.282
+[main_fit] step  2751/5000  | ELBO:     2387.914 | Avg(100):     2383.422
+[main_fit] step  3001/5000  | ELBO:     2380.053 | Avg(100):     2383.047
+[main_fit] step  3251/5000  | ELBO:     2380.927 | Avg(100):     2383.783
+[main_fit] step  3501/5000  | ELBO:     2382.447 | Avg(100):     2383.389
+[main_fit] step  3751/5000  | ELBO:     2385.402 | Avg(100):     2383.782
+[main_fit] step  4001/5000  | ELBO:     2378.928 | Avg(100):     2385.236
+[main_fit] step  4251/5000  | ELBO:     2389.253 | Avg(100):     2383.306
+[main_fit] step  4501/5000  | ELBO:     2380.457 | Avg(100):     2383.463
+[main_fit] step  4751/5000  | ELBO:     2384.392 | Avg(100):     2383.574
+[main_fit] step  5000/5000  | ELBO:     2388.901 | Avg(100):     2382.163
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: fine_tune | steps=2500 | lr=0.0016
+------------------------------------------------------------------------------------------------------------------------
+[fine_tune] step     1/2500  | ELBO:     2379.427 | Avg(100):     2379.427
+[fine_tune] step   251/2500  | ELBO:     2394.165 | Avg(100):     2382.064
+[fine_tune] step   501/2500  | ELBO:     2381.747 | Avg(100):     2382.572
+[fine_tune] step   751/2500  | ELBO:     2379.945 | Avg(100):     2382.024
+[fine_tune] step  1001/2500  | ELBO:     2380.381 | Avg(100):     2382.416
+[fine_tune] step  1251/2500  | ELBO:     2380.197 | Avg(100):     2382.415
+[fine_tune] step  1501/2500  | ELBO:     2384.517 | Avg(100):     2381.815
+[fine_tune] step  1751/2500  | ELBO:     2380.242 | Avg(100):     2383.251
+[fine_tune] step  2001/2500  | ELBO:     2381.514 | Avg(100):     2382.444
+[fine_tune] step  2251/2500  | ELBO:     2379.360 | Avg(100):     2381.893
+[fine_tune] step  2500/2500  | ELBO:     2377.765 | Avg(100):     2382.223
+[DEBUG] Raw VWC from CSV: [ 4.  8. 12.]
+[DEBUG] VWC interpreted as percentage: tensor([ 4.,  8., 12.])
+[DEBUG] Alpha_wet: tensor([1.7647, 5.9007, 6.9247])
+[DEBUG] Saturation ratios: tensor([0.0889, 0.1778, 0.2667])
+[QUADRATIC] Starting phase: warmup | steps=1000 | lr=0.008000
+[QUADRATIC-warmup] step     1/1000  | ELBO:      58.376 | Avg(100):      58.376
+[QUADRATIC-warmup] step   250/1000  | ELBO:      27.386 | Avg(100):      27.796
+[QUADRATIC-warmup] step   500/1000  | ELBO:      22.748 | Avg(100):      24.065
+[QUADRATIC-warmup] step   750/1000  | ELBO:      19.307 | Avg(100):      22.099
+[QUADRATIC-warmup] step  1000/1000  | ELBO:      20.298 | Avg(100):      20.392
+[QUADRATIC] Starting phase: main_fit | steps=2400 | lr=0.004000
+[QUADRATIC-main_fit] step     1/2400  | ELBO:      21.010 | Avg(100):      21.010
+[QUADRATIC-main_fit] step   600/2400  | ELBO:      20.360 | Avg(100):      18.551
+[QUADRATIC-main_fit] step  1200/2400  | ELBO:      20.706 | Avg(100):      16.727
+[QUADRATIC-main_fit] step  1800/2400  | ELBO:      10.971 | Avg(100):      15.273
+[QUADRATIC-main_fit] step  2400/2400  | ELBO:      17.413 | Avg(100):      14.322
+[QUADRATIC] Starting phase: fine_tune | steps=600 | lr=0.001600
+[QUADRATIC-fine_tune] step     1/600   | ELBO:      14.431 | Avg(100):      14.431
+[QUADRATIC-fine_tune] step   150/600   | ELBO:      15.348 | Avg(100):      14.225
+[QUADRATIC-fine_tune] step   300/600   | ELBO:      13.773 | Avg(100):      14.301
+[QUADRATIC-fine_tune] step   450/600   | ELBO:      13.338 | Avg(100):      13.718
+[QUADRATIC-fine_tune] step   600/600   | ELBO:       9.889 | Avg(100):      13.615
+[held_out_warmup] step     1/2500  | ELBO:    15336.815 | Avg(100):    15336.815
+[held_out_warmup] step   251/2500  | ELBO:     2847.671 | Avg(100):     3685.396
+[held_out_warmup] step   501/2500  | ELBO:     1301.077 | Avg(100):     1437.563
+[held_out_warmup] step   751/2500  | ELBO:      696.864 | Avg(100):      736.848
+[held_out_warmup] step  1001/2500  | ELBO:      691.254 | Avg(100):      697.734
+[held_out_warmup] step  1251/2500  | ELBO:      698.501 | Avg(100):      697.047
+[held_out_warmup] step  1501/2500  | ELBO:      696.857 | Avg(100):      697.593
+[held_out_warmup] step  1751/2500  | ELBO:      692.279 | Avg(100):      695.541
+[held_out_warmup] step  2001/2500  | ELBO:      697.409 | Avg(100):      695.891
+[held_out_warmup] step  2251/2500  | ELBO:      693.082 | Avg(100):      694.338
+[held_out_warmup] step  2500/2500  | ELBO:      690.547 | Avg(100):      694.705
+[held_out_main_fit] step     1/5000  | ELBO:      695.030 | Avg(100):      695.030
+[held_out_main_fit] step   251/5000  | ELBO:      693.223 | Avg(100):      694.922
+[held_out_main_fit] step   501/5000  | ELBO:      703.015 | Avg(100):      694.226
+[held_out_main_fit] step   751/5000  | ELBO:      693.970 | Avg(100):      694.494
+[held_out_main_fit] step  1001/5000  | ELBO:      694.630 | Avg(100):      693.840
+[held_out_main_fit] step  1251/5000  | ELBO:      694.219 | Avg(100):      695.015
+[held_out_main_fit] step  1501/5000  | ELBO:      703.352 | Avg(100):      693.984
+[held_out_main_fit] step  1751/5000  | ELBO:      692.328 | Avg(100):      694.575
+[held_out_main_fit] step  2001/5000  | ELBO:      700.875 | Avg(100):      694.348
+[held_out_main_fit] step  2251/5000  | ELBO:      697.922 | Avg(100):      693.605
+[held_out_main_fit] step  2501/5000  | ELBO:      692.746 | Avg(100):      693.172
+[held_out_main_fit] step  2751/5000  | ELBO:      695.329 | Avg(100):      694.019
+[held_out_main_fit] step  3001/5000  | ELBO:      690.930 | Avg(100):      694.168
+[held_out_main_fit] step  3251/5000  | ELBO:      690.641 | Avg(100):      695.271
+[held_out_main_fit] step  3501/5000  | ELBO:      700.590 | Avg(100):      694.194
+[held_out_main_fit] step  3751/5000  | ELBO:      697.017 | Avg(100):      693.301
+[held_out_main_fit] step  4001/5000  | ELBO:      695.601 | Avg(100):      693.371
+[held_out_main_fit] step  4251/5000  | ELBO:      705.303 | Avg(100):      694.932
+[held_out_main_fit] step  4501/5000  | ELBO:      692.187 | Avg(100):      694.593
+[held_out_main_fit] step  4751/5000  | ELBO:      691.817 | Avg(100):      694.199
+[held_out_main_fit] step  5000/5000  | ELBO:      700.976 | Avg(100):      693.922
+[held_out_fine_tune] step     1/2500  | ELBO:      689.474 | Avg(100):      689.474
+[held_out_fine_tune] step   251/2500  | ELBO:      690.954 | Avg(100):      693.287
+[held_out_fine_tune] step   501/2500  | ELBO:      692.328 | Avg(100):      693.451
+[held_out_fine_tune] step   751/2500  | ELBO:      689.248 | Avg(100):      693.102
+[held_out_fine_tune] step  1001/2500  | ELBO:      695.665 | Avg(100):      693.687
+[held_out_fine_tune] step  1251/2500  | ELBO:      694.269 | Avg(100):      694.155
+[held_out_fine_tune] step  1501/2500  | ELBO:      692.017 | Avg(100):      693.410
+[held_out_fine_tune] step  1751/2500  | ELBO:      693.779 | Avg(100):      693.726
+[held_out_fine_tune] step  2001/2500  | ELBO:      694.461 | Avg(100):      694.273
+[held_out_fine_tune] step  2251/2500  | ELBO:      690.834 | Avg(100):      692.918
+[held_out_fine_tune] step  2500/2500  | ELBO:      689.211 | Avg(100):      693.575
+[LOVO] Fold 16%: pred=22.04±6.25% true=16% err=6.04% time=145s
+
+[LOVO] ======= RESULTS =======
+[LOVO] MAE:  6.025%
+[LOVO] RMSE: 7.020%
+[LOVO] R²:   -1.464
+[LOVO] PICP_50: 0.25  (1/4 folds)
+[LOVO] PICP_80: 0.25  (1/4 folds)
+[LOVO] PICP_90: 0.50  (2/4 folds)
+[LOVO] PICP_95: 0.50  (2/4 folds)
+[LOVO] NLPD: 3.493
+[LOVO] Summary: pipeline_results/lovo_evaluation/lovo_summary.json
+[21:56:02] [PIPELINE] Completed LOVO_EVALUATION in 581.2s
+[21:56:02] [SUMMARY] Generating pipeline summary...
+[21:56:02] [SUMMARY] Pipeline summary saved to: pipeline_results/pipeline_summary.json
+[21:56:02] [MAIN] Pipeline completed successfully!
+[21:56:02] [MAIN] Results available in: pipeline_results
+[21:56:02] [MAIN] === PIPELINE SUMMARY ===
+[21:56:02] [MAIN] ✓ Regular model: Baseline → Full Regression → VWC Estimator
+[21:56:02] [MAIN] ✓ Train/Test split: 90%/10%
+[21:56:02] [MAIN] ✓ MCMC training: Enabled
+[2026-06-01 21:56:02] Step 1 complete.
+
+══════════════════════════════════════════════════════════════════
+[2026-06-01 21:56:02] Preparing B2 sensitivity runs
+══════════════════════════════════════════════════════════════════
+[2026-06-01 21:56:03] Stage-1 posterior copied.
+
+══════════════════════════════════════════════════════════════════
+[2026-06-01 21:56:03] Step 2 — B2 sensitivity  (prior_inflation=2.0 · eval_mode=pooled)
+══════════════════════════════════════════════════════════════════
+[21:56:04] [MAIN] Starting VWC Estimation Pipeline
+[21:56:04] [MAIN] Configuration: seed=42, train_split=0.9
+[21:56:04] [MAIN] Output directory: pipeline_results_pi20
+[21:56:04] [PIPELINE] Starting PREPROCESSING...
+[21:56:04] [PREPROCESS] Running baseline preprocessing with train/test split...
+[21:56:04] [PREPROCESS] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python baseline_preprocess.py --three_way_split --train_split 0.8 --seed 42
+[21:56:26] [PREPROCESS] Output: Saved 114 rows to processed_dry_soil_data.csv
+3-way split processed_dry_soil_data: 82 train / 16 cal / 16 test
+Columns: ['distance', 'antenna', 'EPC', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n', 'lambda', 'rssi', 'rssi_sem', 'sigma_obs_emp', 'depth']
+Sample of aggregated measurements per point: count    114.000000
+mean      52.824561
+std       33.359996
+min        1.000000
+25%       28.250000
+50%       49.000000
+75%       70.250000
+max      141.000000
+Name: n, dtype: float64
+[21:56:26] [PREPROCESS] Baseline split: 82 train, 16 test
+[21:56:26] [PREPROCESS] Baseline cal fold: 16 rows
+[21:56:26] [PREPROCESS] Running full preprocessing with train/test split...
+[21:56:26] [PREPROCESS] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python full_preprocess.py --three_way_split --train_split 0.8 --seed 42
+[21:56:32] [PREPROCESS] Output: VWC range in dataset: 4.0 - 16.0%
+Number of unique VWC levels: 4
+[VWC VALIDATION] Found VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16)]
+[VWC VALIDATION] Expected VWC levels: [4, 8, 12, 16]
+[VWC VALIDATION] Number of unique levels: 4
+[VWC VALIDATION] Measurements per VWC level:
+  VWC 4%: 58 measurements
+  VWC 8%: 53 measurements
+  VWC 12%: 73 measurements
+  VWC 16%: 52 measurements
+Saved 236 rows to processed_wet_soil_data.csv
+3-way split processed_wet_soil_data: 172 train / 32 cal / 32 test
+Columns: ['distance', 'antenna', 'EPC', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n', 'lambda', 'vwc', 'rssi', 'rssi_sem', 'sigma_obs_emp', 'depth']
+VWC range: 4.00 - 16.00
+[21:56:32] [PREPROCESS] Wet data split: 172 train, 32 test
+[21:56:32] [PREPROCESS] Wet cal fold: 32 rows
+[21:56:32] [PREPROCESS] Running differential preprocessing with train/test split...
+[21:56:32] [PREPROCESS] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python differential_preprocess.py --mode both --out_dir . --split --train_split 0.9 --seed 42
+[21:57:01] [PREPROCESS] Output: Processing differential dry data...
+[INFO] Loading dry soil distance dataset...
+[INFO] After far-field filtering: 84431 measurements
+[INFO] Processing tag pair: 000833b2ddd9014000000000 (depth=15cm) vs 000a33b2ddd9014000000000 (depth=25cm)
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: False
+[DEBUG] VWC range: 0.000 to 0.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first')]
+[DEBUG] df_agg.columns length: 10
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Skipping VWC processing (dry soil - all zeros)
+[INFO] Processed tag 000833b2ddd9014000000000 (depth=15cm): 228 measurement groups
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: False
+[DEBUG] VWC range: 0.000 to 0.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first')]
+[DEBUG] df_agg.columns length: 10
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Skipping VWC processing (dry soil - all zeros)
+[INFO] Processed tag 000a33b2ddd9014000000000 (depth=25cm): 228 measurement groups
+[INFO] Processed data - Shallow: 228 points, Deep: 228 points
+[DEBUG] Shallow columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda', 'sigma_obs_emp', 'tag_id', 'tag_depth']
+[DEBUG] Deep columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda', 'sigma_obs_emp', 'tag_id', 'tag_depth']
+[DEBUG] Merge columns: ['distance', 'antenna', 'power_dbm', 'frequencyMHz']
+[DEBUG] After merge columns: ['distance_bin_shallow', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean_shallow', 'rssi_std_shallow', 'n_measurements_shallow', 'distance', 'depth_shallow', 'lambda_shallow', 'sigma_obs_emp_shallow', 'tag_id_shallow', 'tag_depth_shallow', 'distance_bin_deep', 'rssi_mean_deep', 'rssi_std_deep', 'n_measurements_deep', 'depth_deep', 'lambda_deep', 'sigma_obs_emp_deep', 'tag_id_deep', 'tag_depth_deep']
+[INFO] Matched pairs: 228 differential measurements
+[INFO] Matched pairs: 228 differential measurements
+[DEBUG] Using RSSI columns: rssi_mean_shallow - rssi_mean_deep
+[INFO] Final differential dry data: 228 measurements
+[INFO] Delta RSSI range: 0.08 to 15.94 dB
+Saved 228 rows to processed_differential_dry_data.csv
+Split processed_differential_dry_data: 196 train, 32 test
+Processing differential wet data...
+[INFO] Loading VWC datasets...
+[INFO] Combined VWC data: 271690 measurements
+[INFO] VWC range: 4.0% to 20.0%
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: True
+[DEBUG] VWC range: 4.000 to 20.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('vwc', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first'), ('vwc', 'mean')]
+[DEBUG] df_agg.columns length: 12
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'vwc', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Processing VWC data (wet soil)
+[DEBUG] VWC sample values: [4.0, 4.0, 4.0, 4.0, 4.0]
+[DEBUG] Final VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16), np.int64(20)]
+[INFO] Processed tag 000833b2ddd9014000000000 (depth=15cm): 734 measurement groups
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: True
+[DEBUG] VWC range: 4.000 to 20.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('vwc', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first'), ('vwc', 'mean')]
+[DEBUG] df_agg.columns length: 12
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'vwc', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Processing VWC data (wet soil)
+[DEBUG] VWC sample values: [4.0, 4.0, 4.0, 4.0, 4.0]
+[DEBUG] Final VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16), np.int64(20)]
+[INFO] Processed tag 000a33b2ddd9014000000000 (depth=25cm): 637 measurement groups
+[INFO] Processed VWC data - Shallow: 734 points, Deep: 637 points
+[INFO] Matched VWC pairs: 637 differential measurements
+[DEBUG] Using RSSI columns: rssi_mean_shallow - rssi_mean_deep
+[VWC VALIDATION] Found VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16), np.int64(20)]
+[VWC VALIDATION] Expected VWC levels: [4, 8, 12, 16, 20]
+[VWC VALIDATION] Number of unique levels: 5
+[VWC VALIDATION] Measurements per VWC level:
+  VWC 4%: 170 measurements
+  VWC 8%: 105 measurements
+  VWC 12%: 178 measurements
+  VWC 16%: 172 measurements
+  VWC 20%: 12 measurements
+[INFO] Final differential wet data: 637 measurements
+[INFO] Delta RSSI range: 0.00 to 17.63 dB
+Saved 637 rows to processed_differential_wet_data.csv
+Split processed_differential_wet_data: 542 train, 95 test
+Differential preprocessing completed!
+[21:57:01] [PREPROCESS] Moved processed_differential_dry_data_train.csv → differential_dry_train.csv (196 rows)
+[21:57:01] [PREPROCESS] Moved processed_differential_dry_data_test.csv → differential_dry_test.csv (32 rows)
+[21:57:01] [PREPROCESS] Moved processed_differential_wet_data_train.csv → differential_wet_train.csv (542 rows)
+[21:57:01] [PREPROCESS] Moved processed_differential_wet_data_test.csv → differential_wet_test.csv (95 rows)
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_dry_soil_data.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_dry_soil_data_train.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_dry_soil_data_test.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_wet_soil_data.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_wet_soil_data_train.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_wet_soil_data_test.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_differential_dry_data.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_differential_dry_data_train.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_differential_dry_data_test.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_differential_wet_data.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_differential_wet_data_train.csv
+[21:57:01] [PREPROCESS] Cleaned up temporary file: processed_differential_wet_data_test.csv
+[21:57:01] [PIPELINE] Completed PREPROCESSING in 56.9s
+[21:57:01] [PIPELINE] Starting REGULAR_PIPELINE...
+[21:57:01] [REGULAR] Skipping baseline regression (using existing results)...
+[21:57:01] [REGULAR] Running full regression on TRAINING data...
+[21:57:01] [FULL_REG] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python full_regression_new.py --csv pipeline_results_pi20/data/wet_train.csv --stage1_posterior pipeline_results_pi20/regular_model/01_baseline/posterior_stage1_dry.pt --out_dir pipeline_results_pi20/regular_model/02_full_regression --steps 10000 --lr 0.004 --training_scheme three_phase --seed 42 --replica_M 40 --ppc_samples 1000 --svi_guide mean_field --prior_inflation 2.0 --mcmc_samples 2000 --mcmc_warmup 1000 --mcmc_chains 4 --cal_csv pipeline_results_pi20/data/wet_cal.csv --test_csv pipeline_results_pi20/data/wet_test.csv
+[22:13:06] [FULL_REG] Output: [INFO] Loaded Stage-1 posterior: pipeline_results_pi20/regular_model/01_baseline/posterior_stage1_dry.pt
+[INFO] Data import completed: 1 file(s) -> dataframe shape (172, 15)
+[INFO] DataFrame shape: (172, 15)
+[INFO] Columns: ['distance', 'antenna', 'EPC', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n', 'lambda', 'vwc', 'rssi', 'rssi_sem', 'sigma_obs_emp', 'depth', 'source_file']
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: warmup | steps=2500 | lr=0.008
+------------------------------------------------------------------------------------------------------------------------
+[warmup] step     1/2500  | ELBO:    24339.186 | Avg(100):    24339.186
+[warmup] step   251/2500  | ELBO:     2753.859 | Avg(100):     2948.213
+[warmup] step   501/2500  | ELBO:     2229.569 | Avg(100):     2279.512
+[warmup] step   751/2500  | ELBO:     2076.326 | Avg(100):     2084.301
+[warmup] step  1001/2500  | ELBO:     2083.326 | Avg(100):     2071.555
+[warmup] step  1251/2500  | ELBO:     2067.099 | Avg(100):     2071.738
+[warmup] step  1501/2500  | ELBO:     2071.146 | Avg(100):     2070.849
+[warmup] step  1751/2500  | ELBO:     2069.484 | Avg(100):     2070.190
+[warmup] step  2001/2500  | ELBO:     2067.728 | Avg(100):     2069.680
+[warmup] step  2251/2500  | ELBO:     2083.957 | Avg(100):     2071.132
+[warmup] step  2500/2500  | ELBO:     2072.518 | Avg(100):     2070.429
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: main_fit | steps=5000 | lr=0.004
+------------------------------------------------------------------------------------------------------------------------
+[main_fit] step     1/5000  | ELBO:     2067.203 | Avg(100):     2067.203
+[main_fit] step   251/5000  | ELBO:     2072.356 | Avg(100):     2072.084
+[main_fit] step   501/5000  | ELBO:     2066.283 | Avg(100):     2069.606
+[main_fit] step   751/5000  | ELBO:     2067.833 | Avg(100):     2068.846
+[main_fit] step  1001/5000  | ELBO:     2069.041 | Avg(100):     2070.460
+[main_fit] step  1251/5000  | ELBO:     2070.690 | Avg(100):     2070.392
+[main_fit] step  1501/5000  | ELBO:     2075.686 | Avg(100):     2069.059
+[main_fit] step  1751/5000  | ELBO:     2079.143 | Avg(100):     2069.607
+[main_fit] step  2001/5000  | ELBO:     2067.285 | Avg(100):     2069.631
+[main_fit] step  2251/5000  | ELBO:     2066.917 | Avg(100):     2070.530
+[main_fit] step  2501/5000  | ELBO:     2072.085 | Avg(100):     2070.762
+[main_fit] step  2751/5000  | ELBO:     2066.283 | Avg(100):     2070.870
+[main_fit] step  3001/5000  | ELBO:     2074.991 | Avg(100):     2069.594
+[main_fit] step  3251/5000  | ELBO:     2068.174 | Avg(100):     2071.628
+[main_fit] step  3501/5000  | ELBO:     2068.295 | Avg(100):     2069.933
+[main_fit] step  3751/5000  | ELBO:     2078.571 | Avg(100):     2069.833
+[main_fit] step  4001/5000  | ELBO:     2068.208 | Avg(100):     2071.300
+[main_fit] step  4251/5000  | ELBO:     2122.904 | Avg(100):     2070.222
+[main_fit] step  4501/5000  | ELBO:     2066.744 | Avg(100):     2069.628
+[main_fit] step  4751/5000  | ELBO:     2069.674 | Avg(100):     2069.398
+[main_fit] step  5000/5000  | ELBO:     2071.554 | Avg(100):     2070.285
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: fine_tune | steps=2500 | lr=0.0016
+------------------------------------------------------------------------------------------------------------------------
+[fine_tune] step     1/2500  | ELBO:     2067.579 | Avg(100):     2067.579
+[fine_tune] step   251/2500  | ELBO:     2068.220 | Avg(100):     2069.462
+[fine_tune] step   501/2500  | ELBO:     2069.806 | Avg(100):     2069.659
+[fine_tune] step   751/2500  | ELBO:     2071.896 | Avg(100):     2069.602
+[fine_tune] step  1001/2500  | ELBO:     2068.254 | Avg(100):     2070.374
+[fine_tune] step  1251/2500  | ELBO:     2069.661 | Avg(100):     2068.806
+[fine_tune] step  1501/2500  | ELBO:     2070.727 | Avg(100):     2069.970
+[fine_tune] step  1751/2500  | ELBO:     2066.039 | Avg(100):     2069.598
+[fine_tune] step  2001/2500  | ELBO:     2077.388 | Avg(100):     2069.914
+[fine_tune] step  2251/2500  | ELBO:     2079.055 | Avg(100):     2070.328
+[fine_tune] step  2500/2500  | ELBO:     2070.442 | Avg(100):     2070.802
+[DEBUG] VWC values shape: (172,)
+[DEBUG] Delta samples shape: (1000, 172)
+[DEBUG] VWC range: 4.00 - 16.00
+[DEBUG] Unique VWC values: [np.float32(4.0), np.float32(8.0), np.float32(12.0), np.float32(16.0)]
+[INFO] Exported per-measurement delta_alpha estimates to pipeline_results_pi20/regular_model/02_full_regression/delta_alpha_direct_estimates.csv
+[INFO] Exported 172 rows (NOT grouped by VWC)
+
+[MCMC-STAGE2_DIRECT] Chain 1/4  seed=42
+[MCMC-STAGE2_DIRECT] Chain 1 done in 188.1s | divergences=0
+
+[MCMC-STAGE2_DIRECT] Chain 2/4  seed=43
+[MCMC-STAGE2_DIRECT] Chain 2 done in 210.5s | divergences=0
+
+[MCMC-STAGE2_DIRECT] Chain 3/4  seed=44
+[MCMC-STAGE2_DIRECT] Chain 3 done in 218.6s | divergences=0
+
+[MCMC-STAGE2_DIRECT] Chain 4/4  seed=45
+[MCMC-STAGE2_DIRECT] Chain 4 done in 200.2s | divergences=0
+[MCMC HEALTH] chains=4 | max R-hat=1.001 | min ESS=5778 | divergences=0
+[MCMC-STAGE2_DIRECT] All chains done  total=817.4s  pooled_samples=8000
+[DEBUG] Found delta_alpha in MCMC samples: delta_alpha_per_vwc shape=torch.Size([1000, 4])
+[OK] MCMC training completed in 817.4s
+[COMPARISON] MAE - SVI: 3.108, MCMC: 2.248
+[COMPARISON] PICP_95 - SVI: 0.506, MCMC: 0.448
+[B3] Cal fold: 32 rows | Test fold: 32 rows
+
+[CALIBRATION] Stage-2 RSSI (dBm)  n_cal=32  n_test=32  target=95%
+  Raw:      PICP=0.594  MAE=2.6672  Width=5.1824
+  Variance: PICP=0.938  s=2.992  Width=15.5046
+  Conformal:PICP=1.000  q=6.605  Width=17.4649
+[B3] Stage-2 RSSI calibration report → pipeline_results_pi20/regular_model/02_full_regression/b3_calibration_report_rssi.json
+[DEBUG] Data shapes - v: (172,), m: (172,), l: (172,), h: (172,)
+[INFO] Saved delta_alpha vs VWC plot to pipeline_results_pi20/regular_model/02_full_regression/figures/delta_alpha_direct_vs_vwc.pdf
+[DEBUG] Found MCMC delta_alpha using key: delta_alpha_direct
+[INFO] Saved delta_alpha comparison plot to pipeline_results_pi20/regular_model/02_full_regression/figures/delta_alpha_distribution_comparison.pdf
+[OK] Generated 9 plots under: pipeline_results_pi20/regular_model/02_full_regression/figures
+
+====================================================================================================================================
+[DONE] Stage-2 Direct Delta-Alpha Estimation completed.
+       Stage-1 prior used         : pipeline_results_pi20/regular_model/01_baseline/posterior_stage1_dry.pt
+       Stage-2 posterior          : pipeline_results_pi20/regular_model/02_full_regression/posterior_stage2_direct_delta_alpha.pt
+       Raw posterior samples      : pipeline_results_pi20/regular_model/02_full_regression/posterior_stage2_direct_delta_alpha_samples.npz
+       Direct Δα estimates CSV    : pipeline_results_pi20/regular_model/02_full_regression/delta_alpha_direct_estimates.csv
+       Run summary                : pipeline_results_pi20/regular_model/02_full_regression/run_summary_stage2_direct.json
+       MCMC results               : pipeline_results_pi20/regular_model/02_full_regression/mcmc_posterior_stage2_direct.pt
+       Figures                    : pipeline_results_pi20/regular_model/02_full_regression/figures
+
+[SUMMARY] Direct Δα Estimates:
+          Mean: 2.2964 ± 1.3937 Np/m
+          Range: [0.0033, 3.6349] Np/m
+          VWC range: [4.000, 16.000]
+[COMPARISON] SVI vs MCMC:
+             MAE: SVI=3.108, MCMC=2.248
+             R²:  SVI=0.719, MCMC=0.839
+             PICP_95: SVI=0.506, MCMC=0.448
+====================================================================================================================================
+[22:13:06] [REGULAR] Extracting alpha_wet data from full regression results...
+[22:13:06] [EXTRACT] Extracting alpha_wet for 172 train + 32 test samples
+[22:13:06] [EXTRACT] Using posterior file: pipeline_results_pi20/regular_model/02_full_regression/posterior_stage2_direct_delta_alpha.pt
+[22:13:06] [EXTRACT] Stage-2 posterior means per VWC level: [4.0, 8.0, 12.0, 16.0]
+[22:13:06] [EXTRACT] Extracted alpha_wet for 172 measurements (N=172 input rows)
+[22:13:06] [EXTRACT] VWC range: 4.0 - 16.0%
+[22:13:06] [EXTRACT] alpha_wet range: [0.0033, 3.6349] Np/m
+[22:13:06] [EXTRACT] Stage-2 posterior means per VWC level: [4.0, 8.0, 12.0, 16.0]
+[22:13:06] [EXTRACT] Extracted alpha_wet for 32 measurements (N=32 input rows)
+[22:13:06] [EXTRACT] VWC range: 4.0 - 16.0%
+[22:13:06] [EXTRACT] alpha_wet range: [0.0033, 3.6349] Np/m
+[22:13:06] [EXTRACT] Saved alpha_wet train data: 172 points → pipeline_results_pi20/regular_model/03_vwc_estimator/alpha_wet_vwc_train.csv
+[22:13:06] [EXTRACT] Saved alpha_wet test data: 32 points → pipeline_results_pi20/regular_model/03_vwc_estimator/alpha_wet_vwc_test.csv
+[22:13:06] [EXTRACT] Train VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16)]
+[22:13:06] [EXTRACT] Train alpha_wet range: [0.0033, 3.6349] Np/m
+[22:13:06] [REGULAR] Running VWC estimator...
+[22:13:06] [VWC_EST_REG] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python vwc_estimator.py --csv pipeline_results_pi20/regular_model/03_vwc_estimator/alpha_wet_vwc_train.csv --test_csv pipeline_results_pi20/regular_model/03_vwc_estimator/alpha_wet_vwc_test.csv --out_dir pipeline_results_pi20/regular_model/03_vwc_estimator --model both --primary_model quadratic --steps 4000 --lr 0.004 --porosity 0.45 --training_scheme three_phase --seed 42 --posterior_samples 5000 --prediction_samples 1000 --svi_guide mean_field --mcmc_samples 1500 --mcmc_warmup 800 --mcmc_chains 4
+[22:16:28] [VWC_EST_REG] Output: ============================================================
+VWC-ATTENUATION ESTIMATOR (STAGE 3)
+============================================================
+Porosity φ = 0.45
+[INFO] Loaded 172 alpha_wet - VWC pairs from pipeline_results_pi20/regular_model/03_vwc_estimator/alpha_wet_vwc_train.csv
+[INFO] Columns: ['vwc', 'alpha_wet', 'alpha_wet_std', 'distance', 'power_dbm', 'frequencyMHz', 'rssi', 'test_set_note']
+[INFO] VWC range: 4.000 - 16.000
+[INFO] VWC units: %
+[INFO] Alpha_wet range: 0.0033 - 3.6349 Np/m
+
+[VALIDATION] Loading test dataset from pipeline_results_pi20/regular_model/03_vwc_estimator/alpha_wet_vwc_test.csv
+[VALIDATION] Loaded 32 test samples
+
+==================================================
+TRAINING POWER MODEL
+==================================================
+[DEBUG] Raw VWC from CSV: [ 4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.]
+[DEBUG] VWC interpreted as percentage: tensor([ 4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16.])
+[DEBUG] Alpha_wet: tensor([3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00])
+[DEBUG] Saturation ratios: tensor([0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556])
+[POWER] Starting phase: warmup | steps=1000 | lr=0.008000
+[POWER-warmup] step     1/1000  | ELBO:     802.061 | Avg(100):     802.061
+[POWER-warmup] step   250/1000  | ELBO:     431.438 | Avg(100):     429.484
+[POWER-warmup] step   500/1000  | ELBO:     331.499 | Avg(100):     427.125
+[POWER-warmup] step   750/1000  | ELBO:     387.047 | Avg(100):     464.744
+[POWER-warmup] step  1000/1000  | ELBO:     428.285 | Avg(100):     491.493
+[POWER] Starting phase: main_fit | steps=2400 | lr=0.004000
+[POWER-main_fit] step     1/2400  | ELBO:     427.548 | Avg(100):     427.548
+[POWER-main_fit] step   600/2400  | ELBO:     429.570 | Avg(100):     416.564
+[POWER-main_fit] step  1200/2400  | ELBO:     429.757 | Avg(100):     490.936
+[POWER-main_fit] step  1800/2400  | ELBO:     830.980 | Avg(100):     495.117
+[POWER-main_fit] step  2400/2400  | ELBO:     429.621 | Avg(100):     452.732
+[POWER] Starting phase: fine_tune | steps=600 | lr=0.001600
+[POWER-fine_tune] step     1/600   | ELBO:     428.692 | Avg(100):     428.692
+[POWER-fine_tune] step   150/600   | ELBO:     427.741 | Avg(100):     480.801
+[POWER-fine_tune] step   300/600   | ELBO:     605.018 | Avg(100):     471.098
+[POWER-fine_tune] step   450/600   | ELBO:     428.715 | Avg(100):     508.908
+[POWER-fine_tune] step   600/600   | ELBO:    1775.042 | Avg(100):     504.180
+[POWER-SVI] k=5.0147 ± 10.1343, p=1.552 ± 0.192
+
+[MCMC-VWC] Chain 1/4  seed=42
+[MCMC-VWC] Chain 1 done in 13.0s | divergences=0
+
+[MCMC-VWC] Chain 2/4  seed=43
+[MCMC-VWC] Chain 2 done in 11.1s | divergences=0
+
+[MCMC-VWC] Chain 3/4  seed=44
+[MCMC-VWC] Chain 3 done in 12.7s | divergences=0
+
+[MCMC-VWC] Chain 4/4  seed=45
+[MCMC-VWC] Chain 4 done in 13.4s | divergences=0
+[MCMC HEALTH] chains=4 | max R-hat=1.001 | min ESS=3313 | divergences=0
+[POWER-MCMC] k=7.6610, p=1.040
+
+[VALIDATION] Evaluating POWER model on test data...
+[VALIDATION] Running SVI validation...
+[VALIDATION] SVI Test VWC RMSE: 18.915%
+[VALIDATION] SVI Test VWC R²: -16.944
+[VALIDATION] SVI Test Alpha RMSE: 1.1414 Np/m
+[VALIDATION] SVI Test Alpha R²: 0.365
+[VALIDATION] Running MCMC validation...
+[VALIDATION] MCMC Test VWC RMSE: 1.805%
+[VALIDATION] MCMC Test VWC R²: 0.837
+[VALIDATION] MCMC Test PICP (90%): 0.312
+[VALIDATION] MCMC Test NLPD: 156.180
+[VALIDATION] MCMC Test Alpha RMSE: 0.5367 Np/m
+[VALIDATION] MCMC Test Alpha R²: 0.860
+[POWER] SVI VWC RMSE: 18.297%
+[POWER] MCMC VWC RMSE: 1.746%
+
+==================================================
+TRAINING QUADRATIC MODEL
+==================================================
+[DEBUG] Raw VWC from CSV: [ 4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.]
+[DEBUG] VWC interpreted as percentage: tensor([ 4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16.])
+[DEBUG] Alpha_wet: tensor([3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03,
+        3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 3.2724e-03, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00, 2.0878e+00,
+        2.0878e+00, 2.0878e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00, 3.2463e+00,
+        3.2463e+00, 3.2463e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00,
+        3.6349e+00, 3.6349e+00, 3.6349e+00, 3.6349e+00])
+[DEBUG] Saturation ratios: tensor([0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556])
+[QUADRATIC] Starting phase: warmup | steps=1000 | lr=0.008000
+[QUADRATIC-warmup] step     1/1000  | ELBO:     808.272 | Avg(100):     808.272
+[QUADRATIC-warmup] step   250/1000  | ELBO:     393.366 | Avg(100):     398.070
+[QUADRATIC-warmup] step   500/1000  | ELBO:     316.049 | Avg(100):     337.923
+[QUADRATIC-warmup] step   750/1000  | ELBO:     217.427 | Avg(100):     259.967
+[QUADRATIC-warmup] step  1000/1000  | ELBO:     161.297 | Avg(100):     165.381
+[QUADRATIC] Starting phase: main_fit | steps=2400 | lr=0.004000
+[QUADRATIC-main_fit] step     1/2400  | ELBO:     151.482 | Avg(100):     151.482
+[QUADRATIC-main_fit] step   600/2400  | ELBO:     151.028 | Avg(100):     150.639
+[QUADRATIC-main_fit] step  1200/2400  | ELBO:     151.576 | Avg(100):     150.696
+[QUADRATIC-main_fit] step  1800/2400  | ELBO:     150.816 | Avg(100):     150.778
+[QUADRATIC-main_fit] step  2400/2400  | ELBO:     151.071 | Avg(100):     150.240
+[QUADRATIC] Starting phase: fine_tune | steps=600 | lr=0.001600
+[QUADRATIC-fine_tune] step     1/600   | ELBO:     150.538 | Avg(100):     150.538
+[QUADRATIC-fine_tune] step   150/600   | ELBO:     149.744 | Avg(100):     150.571
+[QUADRATIC-fine_tune] step   300/600   | ELBO:     152.780 | Avg(100):     150.636
+[QUADRATIC-fine_tune] step   450/600   | ELBO:     150.507 | Avg(100):     150.545
+[QUADRATIC-fine_tune] step   600/600   | ELBO:     151.004 | Avg(100):     150.567
+[QUAD-SVI] a1=8.676 ± 0.188
+[QUAD-SVI] a2=7.343 ± 0.664
+
+[MCMC-VWC] Chain 1/4  seed=42
+[MCMC-VWC] Chain 1 done in 24.2s | divergences=0
+
+[MCMC-VWC] Chain 2/4  seed=43
+[MCMC-VWC] Chain 2 done in 26.1s | divergences=0
+
+[MCMC-VWC] Chain 3/4  seed=44
+[MCMC-VWC] Chain 3 done in 24.1s | divergences=0
+
+[MCMC-VWC] Chain 4/4  seed=45
+[MCMC-VWC] Chain 4 done in 25.3s | divergences=0
+[MCMC HEALTH] chains=4 | max R-hat=1.005 | min ESS=1614 | divergences=0
+[QUAD-MCMC] a1=8.979, a2=6.217
+
+[VALIDATION] Evaluating QUADRATIC model on test data...
+[VALIDATION] Running SVI validation...
+[VALIDATION] SVI Test VWC RMSE: 2.299%
+[VALIDATION] SVI Test VWC R²: 0.735
+[VALIDATION] SVI Test Alpha RMSE: 0.5268 Np/m
+[VALIDATION] SVI Test Alpha R²: 0.865
+[VALIDATION] Running MCMC validation...
+[VALIDATION] MCMC Test VWC RMSE: 2.290%
+[VALIDATION] MCMC Test VWC R²: 0.737
+[VALIDATION] MCMC Test PICP (90%): 0.000
+[VALIDATION] MCMC Test NLPD: 1199788.250
+[VALIDATION] MCMC Test Alpha RMSE: 0.5257 Np/m
+[VALIDATION] MCMC Test Alpha R²: 0.865
+[QUADRATIC] SVI Alpha RMSE: 0.5190 Np/m
+[QUADRATIC] SVI VWC RMSE: 2.263%
+[QUADRATIC] MCMC Alpha RMSE: 0.5180 Np/m
+[QUADRATIC] MCMC VWC RMSE: 2.253%
+
+[VALIDATION] Generating validation plots...
+[VALIDATION] Checking power: test_data=present
+[VALIDATION] Generating plots for power...
+[VALIDATION] Generating validation plots for power...
+[VALIDATION] Checking quadratic: test_data=present
+[VALIDATION] Generating plots for quadratic...
+[VALIDATION] Generating validation plots for quadratic...
+
+[PLOTS] Generating comprehensive plots...
+[PLOTS] Generated comprehensive plots in: pipeline_results_pi20/regular_model/03_vwc_estimator/figures
+
+============================================================
+VALIDATION RESULTS
+============================================================
+
+POWER TEST RESULTS:
+  SVI Test VWC RMSE: 18.915%
+  SVI Test VWC R²: -16.944
+  SVI Test Alpha RMSE: 1.1414 Np/m
+  SVI Test Alpha R²: 0.365
+  MCMC Test VWC RMSE: 1.805%
+  MCMC Test VWC R²: 0.837
+  MCMC Test Alpha RMSE: 0.5367 Np/m
+  MCMC Test Alpha R²: 0.860
+
+QUADRATIC TEST RESULTS:
+  SVI Test VWC RMSE: 2.299%
+  SVI Test VWC R²: 0.735
+  SVI Test Alpha RMSE: 0.5268 Np/m
+  SVI Test Alpha R²: 0.865
+  MCMC Test VWC RMSE: 2.290%
+  MCMC Test VWC R²: 0.737
+  MCMC Test Alpha RMSE: 0.5257 Np/m
+  MCMC Test Alpha R²: 0.865
+
+============================================================
+TRAINING COMPLETED SUCCESSFULLY!
+============================================================
+
+POWER MODEL RESULTS:
+  SVI VWC RMSE: 18.297%
+  SVI Final Loss: 1775.042
+  MCMC VWC RMSE: 1.746%
+
+QUADRATIC MODEL RESULTS:
+  SVI VWC RMSE: 2.263%
+  SVI Alpha RMSE: 0.5190 Np/m
+  SVI Final Loss: 151.004
+  MCMC VWC RMSE: 2.253%
+  MCMC Alpha RMSE: 0.5180 Np/m
+
+Results saved to: pipeline_results_pi20/regular_model/03_vwc_estimator
+Figures saved to: pipeline_results_pi20/regular_model/03_vwc_estimator/figures
+[22:16:28] [REGULAR] Evaluating regular pipeline on TEST data...
+[22:16:28] [REGULAR_TEST] Evaluating regular pipeline on test data...
+[22:16:28] [TEST_EVAL] Evaluating full_regression on 32 test samples
+[22:16:28] [TEST_EVAL] Evaluating VWC estimator on 32 test samples
+[22:16:28] [TEST_EVAL] VWC payload keys: ['model_type', 'parameters', 'posterior', 'metrics', 'porosity']
+[22:16:28] [REGULAR_TEST] Completed evaluations: ['full_regression', 'vwc_estimator']
+[22:16:28] [REGULAR_TEST] Test results saved to: pipeline_results_pi20/regular_model/03_vwc_estimator/test_evaluation.json
+[22:16:28] [PIPELINE] Completed REGULAR_PIPELINE in 1166.9s
+[22:16:28] [MAIN] Skipping differential model pipeline
+[22:16:28] [SUMMARY] Generating pipeline summary...
+[22:16:28] [SUMMARY] Pipeline summary saved to: pipeline_results_pi20/pipeline_summary.json
+[22:16:28] [MAIN] Pipeline completed successfully!
+[22:16:28] [MAIN] Results available in: pipeline_results_pi20
+[22:16:28] [MAIN] === PIPELINE SUMMARY ===
+[22:16:28] [MAIN] ✓ Regular model: Baseline → Full Regression → VWC Estimator
+[22:16:28] [MAIN] ✓ Train/Test split: 90%/10%
+[22:16:28] [MAIN] ✓ MCMC training: Enabled
+[2026-06-01 22:16:28] Step 2 complete.
+
+══════════════════════════════════════════════════════════════════
+[2026-06-01 22:16:28] Step 3 — B2 sensitivity  (prior_inflation=5.0 · eval_mode=pooled)
+══════════════════════════════════════════════════════════════════
+[22:16:29] [MAIN] Starting VWC Estimation Pipeline
+[22:16:29] [MAIN] Configuration: seed=42, train_split=0.9
+[22:16:29] [MAIN] Output directory: pipeline_results_pi50
+[22:16:29] [PIPELINE] Starting PREPROCESSING...
+[22:16:29] [PREPROCESS] Running baseline preprocessing with train/test split...
+[22:16:29] [PREPROCESS] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python baseline_preprocess.py --three_way_split --train_split 0.8 --seed 42
+[22:16:52] [PREPROCESS] Output: Saved 114 rows to processed_dry_soil_data.csv
+3-way split processed_dry_soil_data: 82 train / 16 cal / 16 test
+Columns: ['distance', 'antenna', 'EPC', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n', 'lambda', 'rssi', 'rssi_sem', 'sigma_obs_emp', 'depth']
+Sample of aggregated measurements per point: count    114.000000
+mean      52.824561
+std       33.359996
+min        1.000000
+25%       28.250000
+50%       49.000000
+75%       70.250000
+max      141.000000
+Name: n, dtype: float64
+[22:16:52] [PREPROCESS] Baseline split: 82 train, 16 test
+[22:16:52] [PREPROCESS] Baseline cal fold: 16 rows
+[22:16:52] [PREPROCESS] Running full preprocessing with train/test split...
+[22:16:52] [PREPROCESS] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python full_preprocess.py --three_way_split --train_split 0.8 --seed 42
+[22:16:57] [PREPROCESS] Output: VWC range in dataset: 4.0 - 16.0%
+Number of unique VWC levels: 4
+[VWC VALIDATION] Found VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16)]
+[VWC VALIDATION] Expected VWC levels: [4, 8, 12, 16]
+[VWC VALIDATION] Number of unique levels: 4
+[VWC VALIDATION] Measurements per VWC level:
+  VWC 4%: 58 measurements
+  VWC 8%: 53 measurements
+  VWC 12%: 73 measurements
+  VWC 16%: 52 measurements
+Saved 236 rows to processed_wet_soil_data.csv
+3-way split processed_wet_soil_data: 172 train / 32 cal / 32 test
+Columns: ['distance', 'antenna', 'EPC', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n', 'lambda', 'vwc', 'rssi', 'rssi_sem', 'sigma_obs_emp', 'depth']
+VWC range: 4.00 - 16.00
+[22:16:57] [PREPROCESS] Wet data split: 172 train, 32 test
+[22:16:57] [PREPROCESS] Wet cal fold: 32 rows
+[22:16:57] [PREPROCESS] Running differential preprocessing with train/test split...
+[22:16:57] [PREPROCESS] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python differential_preprocess.py --mode both --out_dir . --split --train_split 0.9 --seed 42
+[22:17:27] [PREPROCESS] Output: Processing differential dry data...
+[INFO] Loading dry soil distance dataset...
+[INFO] After far-field filtering: 84431 measurements
+[INFO] Processing tag pair: 000833b2ddd9014000000000 (depth=15cm) vs 000a33b2ddd9014000000000 (depth=25cm)
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: False
+[DEBUG] VWC range: 0.000 to 0.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first')]
+[DEBUG] df_agg.columns length: 10
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Skipping VWC processing (dry soil - all zeros)
+[INFO] Processed tag 000833b2ddd9014000000000 (depth=15cm): 228 measurement groups
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: False
+[DEBUG] VWC range: 0.000 to 0.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first')]
+[DEBUG] df_agg.columns length: 10
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Skipping VWC processing (dry soil - all zeros)
+[INFO] Processed tag 000a33b2ddd9014000000000 (depth=25cm): 228 measurement groups
+[INFO] Processed data - Shallow: 228 points, Deep: 228 points
+[DEBUG] Shallow columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda', 'sigma_obs_emp', 'tag_id', 'tag_depth']
+[DEBUG] Deep columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda', 'sigma_obs_emp', 'tag_id', 'tag_depth']
+[DEBUG] Merge columns: ['distance', 'antenna', 'power_dbm', 'frequencyMHz']
+[DEBUG] After merge columns: ['distance_bin_shallow', 'antenna', 'power_dbm', 'frequencyMHz', 'rssi_mean_shallow', 'rssi_std_shallow', 'n_measurements_shallow', 'distance', 'depth_shallow', 'lambda_shallow', 'sigma_obs_emp_shallow', 'tag_id_shallow', 'tag_depth_shallow', 'distance_bin_deep', 'rssi_mean_deep', 'rssi_std_deep', 'n_measurements_deep', 'depth_deep', 'lambda_deep', 'sigma_obs_emp_deep', 'tag_id_deep', 'tag_depth_deep']
+[INFO] Matched pairs: 228 differential measurements
+[INFO] Matched pairs: 228 differential measurements
+[DEBUG] Using RSSI columns: rssi_mean_shallow - rssi_mean_deep
+[INFO] Final differential dry data: 228 measurements
+[INFO] Delta RSSI range: 0.08 to 15.94 dB
+Saved 228 rows to processed_differential_dry_data.csv
+Split processed_differential_dry_data: 196 train, 32 test
+Processing differential wet data...
+[INFO] Loading VWC datasets...
+[INFO] Combined VWC data: 271690 measurements
+[INFO] VWC range: 4.0% to 20.0%
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: True
+[DEBUG] VWC range: 4.000 to 20.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('vwc', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first'), ('vwc', 'mean')]
+[DEBUG] df_agg.columns length: 12
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'vwc', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Processing VWC data (wet soil)
+[DEBUG] VWC sample values: [4.0, 4.0, 4.0, 4.0, 4.0]
+[DEBUG] Final VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16), np.int64(20)]
+[INFO] Processed tag 000833b2ddd9014000000000 (depth=15cm): 734 measurement groups
+[DEBUG] Original data has VWC: True
+[DEBUG] Meaningful VWC data: True
+[DEBUG] VWC range: 4.000 to 20.000
+[DEBUG] df_agg.columns after groupby: [('distance_bin', ''), ('antenna', ''), ('power_dbm', ''), ('frequencyMHz', ''), ('vwc', ''), ('rssi', 'mean'), ('rssi', 'std'), ('rssi', 'count'), ('distance', 'first'), ('depth', 'first'), ('lambda', 'first'), ('vwc', 'mean')]
+[DEBUG] df_agg.columns length: 12
+[DEBUG] Final columns: ['distance_bin', 'antenna', 'power_dbm', 'frequencyMHz', 'vwc', 'rssi_mean', 'rssi_std', 'n_measurements', 'distance', 'depth', 'lambda']
+[DEBUG] Processing VWC data (wet soil)
+[DEBUG] VWC sample values: [4.0, 4.0, 4.0, 4.0, 4.0]
+[DEBUG] Final VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16), np.int64(20)]
+[INFO] Processed tag 000a33b2ddd9014000000000 (depth=25cm): 637 measurement groups
+[INFO] Processed VWC data - Shallow: 734 points, Deep: 637 points
+[INFO] Matched VWC pairs: 637 differential measurements
+[DEBUG] Using RSSI columns: rssi_mean_shallow - rssi_mean_deep
+[VWC VALIDATION] Found VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16), np.int64(20)]
+[VWC VALIDATION] Expected VWC levels: [4, 8, 12, 16, 20]
+[VWC VALIDATION] Number of unique levels: 5
+[VWC VALIDATION] Measurements per VWC level:
+  VWC 4%: 170 measurements
+  VWC 8%: 105 measurements
+  VWC 12%: 178 measurements
+  VWC 16%: 172 measurements
+  VWC 20%: 12 measurements
+[INFO] Final differential wet data: 637 measurements
+[INFO] Delta RSSI range: 0.00 to 17.63 dB
+Saved 637 rows to processed_differential_wet_data.csv
+Split processed_differential_wet_data: 542 train, 95 test
+Differential preprocessing completed!
+[22:17:27] [PREPROCESS] Moved processed_differential_dry_data_train.csv → differential_dry_train.csv (196 rows)
+[22:17:27] [PREPROCESS] Moved processed_differential_dry_data_test.csv → differential_dry_test.csv (32 rows)
+[22:17:27] [PREPROCESS] Moved processed_differential_wet_data_train.csv → differential_wet_train.csv (542 rows)
+[22:17:27] [PREPROCESS] Moved processed_differential_wet_data_test.csv → differential_wet_test.csv (95 rows)
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_dry_soil_data.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_dry_soil_data_train.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_dry_soil_data_test.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_wet_soil_data.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_wet_soil_data_train.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_wet_soil_data_test.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_differential_dry_data.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_differential_dry_data_train.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_differential_dry_data_test.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_differential_wet_data.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_differential_wet_data_train.csv
+[22:17:27] [PREPROCESS] Cleaned up temporary file: processed_differential_wet_data_test.csv
+[22:17:27] [PIPELINE] Completed PREPROCESSING in 57.3s
+[22:17:27] [PIPELINE] Starting REGULAR_PIPELINE...
+[22:17:27] [REGULAR] Skipping baseline regression (using existing results)...
+[22:17:27] [REGULAR] Running full regression on TRAINING data...
+[22:17:27] [FULL_REG] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python full_regression_new.py --csv pipeline_results_pi50/data/wet_train.csv --stage1_posterior pipeline_results_pi50/regular_model/01_baseline/posterior_stage1_dry.pt --out_dir pipeline_results_pi50/regular_model/02_full_regression --steps 10000 --lr 0.004 --training_scheme three_phase --seed 42 --replica_M 40 --ppc_samples 1000 --svi_guide mean_field --prior_inflation 5.0 --mcmc_samples 2000 --mcmc_warmup 1000 --mcmc_chains 4 --cal_csv pipeline_results_pi50/data/wet_cal.csv --test_csv pipeline_results_pi50/data/wet_test.csv
+[22:33:37] [FULL_REG] Output: [INFO] Loaded Stage-1 posterior: pipeline_results_pi50/regular_model/01_baseline/posterior_stage1_dry.pt
+[INFO] Data import completed: 1 file(s) -> dataframe shape (172, 15)
+[INFO] DataFrame shape: (172, 15)
+[INFO] Columns: ['distance', 'antenna', 'EPC', 'power_dbm', 'frequencyMHz', 'rssi_mean', 'rssi_std', 'n', 'lambda', 'vwc', 'rssi', 'rssi_sem', 'sigma_obs_emp', 'depth', 'source_file']
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: warmup | steps=2500 | lr=0.008
+------------------------------------------------------------------------------------------------------------------------
+[warmup] step     1/2500  | ELBO:    22993.319 | Avg(100):    22993.319
+[warmup] step   251/2500  | ELBO:     1368.283 | Avg(100):     1441.826
+[warmup] step   501/2500  | ELBO:     1245.321 | Avg(100):     1252.532
+[warmup] step   751/2500  | ELBO:     1206.989 | Avg(100):     1211.098
+[warmup] step  1001/2500  | ELBO:     1211.406 | Avg(100):     1203.003
+[warmup] step  1251/2500  | ELBO:     1197.033 | Avg(100):     1201.236
+[warmup] step  1501/2500  | ELBO:     1198.412 | Avg(100):     1200.293
+[warmup] step  1751/2500  | ELBO:     1198.592 | Avg(100):     1199.531
+[warmup] step  2001/2500  | ELBO:     1197.417 | Avg(100):     1198.955
+[warmup] step  2251/2500  | ELBO:     1207.449 | Avg(100):     1199.928
+[warmup] step  2500/2500  | ELBO:     1196.606 | Avg(100):     1199.718
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: main_fit | steps=5000 | lr=0.004
+------------------------------------------------------------------------------------------------------------------------
+[main_fit] step     1/5000  | ELBO:     1194.475 | Avg(100):     1194.475
+[main_fit] step   251/5000  | ELBO:     1203.636 | Avg(100):     1201.552
+[main_fit] step   501/5000  | ELBO:     1195.887 | Avg(100):     1198.718
+[main_fit] step   751/5000  | ELBO:     1197.307 | Avg(100):     1198.214
+[main_fit] step  1001/5000  | ELBO:     1196.526 | Avg(100):     1199.604
+[main_fit] step  1251/5000  | ELBO:     1197.695 | Avg(100):     1199.510
+[main_fit] step  1501/5000  | ELBO:     1198.945 | Avg(100):     1198.324
+[main_fit] step  1751/5000  | ELBO:     1210.839 | Avg(100):     1198.932
+[main_fit] step  2001/5000  | ELBO:     1196.710 | Avg(100):     1198.732
+[main_fit] step  2251/5000  | ELBO:     1197.633 | Avg(100):     1199.716
+[main_fit] step  2501/5000  | ELBO:     1202.228 | Avg(100):     1199.716
+[main_fit] step  2751/5000  | ELBO:     1197.879 | Avg(100):     1200.034
+[main_fit] step  3001/5000  | ELBO:     1205.199 | Avg(100):     1199.351
+[main_fit] step  3251/5000  | ELBO:     1196.790 | Avg(100):     1200.641
+[main_fit] step  3501/5000  | ELBO:     1199.007 | Avg(100):     1199.042
+[main_fit] step  3751/5000  | ELBO:     1206.915 | Avg(100):     1199.078
+[main_fit] step  4001/5000  | ELBO:     1196.532 | Avg(100):     1200.483
+[main_fit] step  4251/5000  | ELBO:     1252.254 | Avg(100):     1199.377
+[main_fit] step  4501/5000  | ELBO:     1196.679 | Avg(100):     1198.801
+[main_fit] step  4751/5000  | ELBO:     1197.382 | Avg(100):     1198.694
+[main_fit] step  5000/5000  | ELBO:     1204.943 | Avg(100):     1199.423
+
+------------------------------------------------------------------------------------------------------------------------
+Starting phase: fine_tune | steps=2500 | lr=0.0016
+------------------------------------------------------------------------------------------------------------------------
+[fine_tune] step     1/2500  | ELBO:     1200.136 | Avg(100):     1200.136
+[fine_tune] step   251/2500  | ELBO:     1197.502 | Avg(100):     1198.793
+[fine_tune] step   501/2500  | ELBO:     1198.054 | Avg(100):     1198.970
+[fine_tune] step   751/2500  | ELBO:     1201.606 | Avg(100):     1198.944
+[fine_tune] step  1001/2500  | ELBO:     1198.451 | Avg(100):     1199.886
+[fine_tune] step  1251/2500  | ELBO:     1200.069 | Avg(100):     1198.169
+[fine_tune] step  1501/2500  | ELBO:     1201.363 | Avg(100):     1199.190
+[fine_tune] step  1751/2500  | ELBO:     1196.101 | Avg(100):     1198.959
+[fine_tune] step  2001/2500  | ELBO:     1204.342 | Avg(100):     1199.239
+[fine_tune] step  2251/2500  | ELBO:     1206.008 | Avg(100):     1199.775
+[fine_tune] step  2500/2500  | ELBO:     1198.878 | Avg(100):     1200.079
+[DEBUG] VWC values shape: (172,)
+[DEBUG] Delta samples shape: (1000, 172)
+[DEBUG] VWC range: 4.00 - 16.00
+[DEBUG] Unique VWC values: [np.float32(4.0), np.float32(8.0), np.float32(12.0), np.float32(16.0)]
+[INFO] Exported per-measurement delta_alpha estimates to pipeline_results_pi50/regular_model/02_full_regression/delta_alpha_direct_estimates.csv
+[INFO] Exported 172 rows (NOT grouped by VWC)
+
+[MCMC-STAGE2_DIRECT] Chain 1/4  seed=42
+[MCMC-STAGE2_DIRECT] Chain 1 done in 189.2s | divergences=0
+
+[MCMC-STAGE2_DIRECT] Chain 2/4  seed=43
+[MCMC-STAGE2_DIRECT] Chain 2 done in 211.4s | divergences=0
+
+[MCMC-STAGE2_DIRECT] Chain 3/4  seed=44
+[MCMC-STAGE2_DIRECT] Chain 3 done in 219.9s | divergences=0
+
+[MCMC-STAGE2_DIRECT] Chain 4/4  seed=45
+[MCMC-STAGE2_DIRECT] Chain 4 done in 201.1s | divergences=0
+[MCMC HEALTH] chains=4 | max R-hat=1.001 | min ESS=5778 | divergences=0
+[MCMC-STAGE2_DIRECT] All chains done  total=821.6s  pooled_samples=8000
+[DEBUG] Found delta_alpha in MCMC samples: delta_alpha_per_vwc shape=torch.Size([1000, 4])
+[OK] MCMC training completed in 821.6s
+[COMPARISON] MAE - SVI: 4.235, MCMC: 2.248
+[COMPARISON] PICP_95 - SVI: 0.616, MCMC: 0.448
+[B3] Cal fold: 32 rows | Test fold: 32 rows
+
+[CALIBRATION] Stage-2 RSSI (dBm)  n_cal=32  n_test=32  target=95%
+  Raw:      PICP=0.656  MAE=3.8966  Width=9.3128
+  Variance: PICP=0.969  s=2.250  Width=20.9507
+  Conformal:PICP=0.969  q=4.430  Width=21.0513
+[B3] Stage-2 RSSI calibration report → pipeline_results_pi50/regular_model/02_full_regression/b3_calibration_report_rssi.json
+[DEBUG] Data shapes - v: (172,), m: (172,), l: (172,), h: (172,)
+[INFO] Saved delta_alpha vs VWC plot to pipeline_results_pi50/regular_model/02_full_regression/figures/delta_alpha_direct_vs_vwc.pdf
+[DEBUG] Found MCMC delta_alpha using key: delta_alpha_direct
+[INFO] Saved delta_alpha comparison plot to pipeline_results_pi50/regular_model/02_full_regression/figures/delta_alpha_distribution_comparison.pdf
+[OK] Generated 9 plots under: pipeline_results_pi50/regular_model/02_full_regression/figures
+
+====================================================================================================================================
+[DONE] Stage-2 Direct Delta-Alpha Estimation completed.
+       Stage-1 prior used         : pipeline_results_pi50/regular_model/01_baseline/posterior_stage1_dry.pt
+       Stage-2 posterior          : pipeline_results_pi50/regular_model/02_full_regression/posterior_stage2_direct_delta_alpha.pt
+       Raw posterior samples      : pipeline_results_pi50/regular_model/02_full_regression/posterior_stage2_direct_delta_alpha_samples.npz
+       Direct Δα estimates CSV    : pipeline_results_pi50/regular_model/02_full_regression/delta_alpha_direct_estimates.csv
+       Run summary                : pipeline_results_pi50/regular_model/02_full_regression/run_summary_stage2_direct.json
+       MCMC results               : pipeline_results_pi50/regular_model/02_full_regression/mcmc_posterior_stage2_direct.pt
+       Figures                    : pipeline_results_pi50/regular_model/02_full_regression/figures
+
+[SUMMARY] Direct Δα Estimates:
+          Mean: 1.1595 ± 0.7750 Np/m
+          Range: [0.0066, 2.0117] Np/m
+          VWC range: [4.000, 16.000]
+[COMPARISON] SVI vs MCMC:
+             MAE: SVI=4.235, MCMC=2.248
+             R²:  SVI=0.484, MCMC=0.839
+             PICP_95: SVI=0.616, MCMC=0.448
+====================================================================================================================================
+[22:33:37] [REGULAR] Extracting alpha_wet data from full regression results...
+[22:33:37] [EXTRACT] Extracting alpha_wet for 172 train + 32 test samples
+[22:33:37] [EXTRACT] Using posterior file: pipeline_results_pi50/regular_model/02_full_regression/posterior_stage2_direct_delta_alpha.pt
+[22:33:37] [EXTRACT] Stage-2 posterior means per VWC level: [4.0, 8.0, 12.0, 16.0]
+[22:33:37] [EXTRACT] Extracted alpha_wet for 172 measurements (N=172 input rows)
+[22:33:37] [EXTRACT] VWC range: 4.0 - 16.0%
+[22:33:37] [EXTRACT] alpha_wet range: [0.0066, 2.0117] Np/m
+[22:33:37] [EXTRACT] Stage-2 posterior means per VWC level: [4.0, 8.0, 12.0, 16.0]
+[22:33:37] [EXTRACT] Extracted alpha_wet for 32 measurements (N=32 input rows)
+[22:33:37] [EXTRACT] VWC range: 4.0 - 16.0%
+[22:33:37] [EXTRACT] alpha_wet range: [0.0066, 2.0117] Np/m
+[22:33:37] [EXTRACT] Saved alpha_wet train data: 172 points → pipeline_results_pi50/regular_model/03_vwc_estimator/alpha_wet_vwc_train.csv
+[22:33:37] [EXTRACT] Saved alpha_wet test data: 32 points → pipeline_results_pi50/regular_model/03_vwc_estimator/alpha_wet_vwc_test.csv
+[22:33:37] [EXTRACT] Train VWC levels: [np.int64(4), np.int64(8), np.int64(12), np.int64(16)]
+[22:33:37] [EXTRACT] Train alpha_wet range: [0.0066, 2.0117] Np/m
+[22:33:37] [REGULAR] Running VWC estimator...
+[22:33:37] [VWC_EST_REG] Running: /home/nedal/Desktop/RFID/Indirect-Sensor/Indirect-Soil-Moisture-RFID-Sensor/.venv/bin/python vwc_estimator.py --csv pipeline_results_pi50/regular_model/03_vwc_estimator/alpha_wet_vwc_train.csv --test_csv pipeline_results_pi50/regular_model/03_vwc_estimator/alpha_wet_vwc_test.csv --out_dir pipeline_results_pi50/regular_model/03_vwc_estimator --model both --primary_model quadratic --steps 4000 --lr 0.004 --porosity 0.45 --training_scheme three_phase --seed 42 --posterior_samples 5000 --prediction_samples 1000 --svi_guide mean_field --mcmc_samples 1500 --mcmc_warmup 800 --mcmc_chains 4
+[22:37:07] [VWC_EST_REG] Output: ============================================================
+VWC-ATTENUATION ESTIMATOR (STAGE 3)
+============================================================
+Porosity φ = 0.45
+[INFO] Loaded 172 alpha_wet - VWC pairs from pipeline_results_pi50/regular_model/03_vwc_estimator/alpha_wet_vwc_train.csv
+[INFO] Columns: ['vwc', 'alpha_wet', 'alpha_wet_std', 'distance', 'power_dbm', 'frequencyMHz', 'rssi', 'test_set_note']
+[INFO] VWC range: 4.000 - 16.000
+[INFO] VWC units: %
+[INFO] Alpha_wet range: 0.0066 - 2.0117 Np/m
+
+[VALIDATION] Loading test dataset from pipeline_results_pi50/regular_model/03_vwc_estimator/alpha_wet_vwc_test.csv
+[VALIDATION] Loaded 32 test samples
+
+==================================================
+TRAINING POWER MODEL
+==================================================
+[DEBUG] Raw VWC from CSV: [ 4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.]
+[DEBUG] VWC interpreted as percentage: tensor([ 4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16.])
+[DEBUG] Alpha_wet: tensor([0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066,
+        0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066,
+        0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066,
+        0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066,
+        0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.7901, 0.7901, 0.7901, 0.7901,
+        0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901,
+        0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901,
+        0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901,
+        0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 2.0117,
+        2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117,
+        2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117,
+        2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117,
+        2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117,
+        2.0117])
+[DEBUG] Saturation ratios: tensor([0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556])
+[POWER] Starting phase: warmup | steps=1000 | lr=0.008000
+[POWER-warmup] step     1/1000  | ELBO:     333.191 | Avg(100):     333.191
+[POWER-warmup] step   250/1000  | ELBO:     307.267 | Avg(100):     307.018
+[POWER-warmup] step   500/1000  | ELBO:     256.810 | Avg(100):     320.186
+[POWER-warmup] step   750/1000  | ELBO:     304.956 | Avg(100):     330.160
+[POWER-warmup] step  1000/1000  | ELBO:     306.489 | Avg(100):     406.229
+[POWER] Starting phase: main_fit | steps=2400 | lr=0.004000
+[POWER-main_fit] step     1/2400  | ELBO:     305.706 | Avg(100):     305.706
+[POWER-main_fit] step   600/2400  | ELBO:     306.569 | Avg(100):     306.899
+[POWER-main_fit] step  1200/2400  | ELBO:     307.303 | Avg(100):     363.437
+[POWER-main_fit] step  1800/2400  | ELBO:     579.718 | Avg(100):     396.433
+[POWER-main_fit] step  2400/2400  | ELBO:     306.849 | Avg(100):     318.015
+[POWER] Starting phase: fine_tune | steps=600 | lr=0.001600
+[POWER-fine_tune] step     1/600   | ELBO:     306.213 | Avg(100):     306.213
+[POWER-fine_tune] step   150/600   | ELBO:     305.678 | Avg(100):     358.212
+[POWER-fine_tune] step   300/600   | ELBO:     269.291 | Avg(100):     336.236
+[POWER-fine_tune] step   450/600   | ELBO:     306.439 | Avg(100):     360.001
+[POWER-fine_tune] step   600/600   | ELBO:    1254.652 | Avg(100):     349.397
+[POWER-SVI] k=2.1417 ± 2.9390, p=1.580 ± 0.206
+
+[MCMC-VWC] Chain 1/4  seed=42
+[MCMC-VWC] Chain 1 done in 12.9s | divergences=0
+
+[MCMC-VWC] Chain 2/4  seed=43
+[MCMC-VWC] Chain 2 done in 15.1s | divergences=0
+
+[MCMC-VWC] Chain 3/4  seed=44
+[MCMC-VWC] Chain 3 done in 14.4s | divergences=0
+
+[MCMC-VWC] Chain 4/4  seed=45
+[MCMC-VWC] Chain 4 done in 13.9s | divergences=0
+[MCMC HEALTH] chains=4 | max R-hat=1.001 | min ESS=3342 | divergences=0
+[POWER-MCMC] k=4.9054, p=1.098
+
+[VALIDATION] Evaluating POWER model on test data...
+[VALIDATION] Running SVI validation...
+[VALIDATION] SVI Test VWC RMSE: 24.536%
+[VALIDATION] SVI Test VWC R²: -29.195
+[VALIDATION] SVI Test Alpha RMSE: 0.9965 Np/m
+[VALIDATION] SVI Test Alpha R²: -0.574
+[VALIDATION] Running MCMC validation...
+[VALIDATION] MCMC Test VWC RMSE: 3.102%
+[VALIDATION] MCMC Test VWC R²: 0.517
+[VALIDATION] MCMC Test PICP (90%): 0.000
+[VALIDATION] MCMC Test NLPD: 232.060
+[VALIDATION] MCMC Test Alpha RMSE: 0.5245 Np/m
+[VALIDATION] MCMC Test Alpha R²: 0.564
+[POWER] SVI VWC RMSE: 23.633%
+[POWER] MCMC VWC RMSE: 3.084%
+
+==================================================
+TRAINING QUADRATIC MODEL
+==================================================
+[DEBUG] Raw VWC from CSV: [ 4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.  4.
+  4.  4.  4.  4.  4.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.  8.
+  8.  8.  8.  8.  8.  8.  8.  8. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12. 12.
+ 12. 12. 12. 12. 12. 12. 12. 12. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.
+ 16. 16. 16. 16. 16. 16. 16. 16. 16. 16.]
+[DEBUG] VWC interpreted as percentage: tensor([ 4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,
+         4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  4.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,
+         8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8.,  8., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12., 12.,
+        12., 12., 12., 12., 12., 12., 12., 12., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16., 16.,
+        16., 16., 16., 16.])
+[DEBUG] Alpha_wet: tensor([0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066,
+        0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066,
+        0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066,
+        0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.0066,
+        0.0066, 0.0066, 0.0066, 0.0066, 0.0066, 0.7901, 0.7901, 0.7901, 0.7901,
+        0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901,
+        0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901,
+        0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901,
+        0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 0.7901, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021,
+        1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 1.7021, 2.0117,
+        2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117,
+        2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117,
+        2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117,
+        2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117, 2.0117,
+        2.0117])
+[DEBUG] Saturation ratios: tensor([0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.0889,
+        0.0889, 0.0889, 0.0889, 0.0889, 0.0889, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778,
+        0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.1778, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667,
+        0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.2667, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556, 0.3556,
+        0.3556])
+[QUADRATIC] Starting phase: warmup | steps=1000 | lr=0.008000
+[QUADRATIC-warmup] step     1/1000  | ELBO:     338.884 | Avg(100):     338.884
+[QUADRATIC-warmup] step   250/1000  | ELBO:     219.224 | Avg(100):     235.711
+[QUADRATIC-warmup] step   500/1000  | ELBO:      31.771 | Avg(100):      70.692
+[QUADRATIC-warmup] step   750/1000  | ELBO:      31.092 | Avg(100):      32.088
+[QUADRATIC-warmup] step  1000/1000  | ELBO:      30.241 | Avg(100):      29.095
+[QUADRATIC] Starting phase: main_fit | steps=2400 | lr=0.004000
+[QUADRATIC-main_fit] step     1/2400  | ELBO:      26.496 | Avg(100):      26.496
+[QUADRATIC-main_fit] step   600/2400  | ELBO:      25.936 | Avg(100):      25.107
+[QUADRATIC-main_fit] step  1200/2400  | ELBO:      23.235 | Avg(100):      22.480
+[QUADRATIC-main_fit] step  1800/2400  | ELBO:      20.781 | Avg(100):      20.855
+[QUADRATIC-main_fit] step  2400/2400  | ELBO:      19.730 | Avg(100):      18.921
+[QUADRATIC] Starting phase: fine_tune | steps=600 | lr=0.001600
+[QUADRATIC-fine_tune] step     1/600   | ELBO:      18.775 | Avg(100):      18.775
+[QUADRATIC-fine_tune] step   150/600   | ELBO:      17.476 | Avg(100):      19.029
+[QUADRATIC-fine_tune] step   300/600   | ELBO:      20.198 | Avg(100):      18.951
+[QUADRATIC-fine_tune] step   450/600   | ELBO:      18.633 | Avg(100):      18.855
+[QUADRATIC-fine_tune] step   600/600   | ELBO:      19.633 | Avg(100):      18.900
+[QUAD-SVI] a1=2.834 ± 0.090
+[QUAD-SVI] a2=9.558 ± 0.327
+
+[MCMC-VWC] Chain 1/4  seed=42
+[MCMC-VWC] Chain 1 done in 27.3s | divergences=0
+
+[MCMC-VWC] Chain 2/4  seed=43
+[MCMC-VWC] Chain 2 done in 24.2s | divergences=0
+
+[MCMC-VWC] Chain 3/4  seed=44
+[MCMC-VWC] Chain 3 done in 25.1s | divergences=0
+
+[MCMC-VWC] Chain 4/4  seed=45
+[MCMC-VWC] Chain 4 done in 26.5s | divergences=0
+[MCMC HEALTH] chains=4 | max R-hat=1.004 | min ESS=1445 | divergences=0
+[QUAD-MCMC] a1=2.093, a2=12.251
+
+[VALIDATION] Evaluating QUADRATIC model on test data...
+[VALIDATION] Running SVI validation...
+[VALIDATION] SVI Test VWC RMSE: 2.167%
+[VALIDATION] SVI Test VWC R²: 0.764
+[VALIDATION] SVI Test Alpha RMSE: 0.2418 Np/m
+[VALIDATION] SVI Test Alpha R²: 0.907
+[VALIDATION] Running MCMC validation...
+[VALIDATION] MCMC Test VWC RMSE: 2.161%
+[VALIDATION] MCMC Test VWC R²: 0.766
+[VALIDATION] MCMC Test PICP (90%): 0.188
+[VALIDATION] MCMC Test NLPD: 2994.340
+[VALIDATION] MCMC Test Alpha RMSE: 0.2496 Np/m
+[VALIDATION] MCMC Test Alpha R²: 0.901
+[QUADRATIC] SVI Alpha RMSE: 0.2369 Np/m
+[QUADRATIC] SVI VWC RMSE: 2.121%
+[QUADRATIC] MCMC Alpha RMSE: 0.2434 Np/m
+[QUADRATIC] MCMC VWC RMSE: 2.112%
+
+[VALIDATION] Generating validation plots...
+[VALIDATION] Checking power: test_data=present
+[VALIDATION] Generating plots for power...
+[VALIDATION] Generating validation plots for power...
+[VALIDATION] Checking quadratic: test_data=present
+[VALIDATION] Generating plots for quadratic...
+[VALIDATION] Generating validation plots for quadratic...
+
+[PLOTS] Generating comprehensive plots...
+[PLOTS] Generated comprehensive plots in: pipeline_results_pi50/regular_model/03_vwc_estimator/figures
+
+============================================================
+VALIDATION RESULTS
+============================================================
+
+POWER TEST RESULTS:
+  SVI Test VWC RMSE: 24.536%
+  SVI Test VWC R²: -29.195
+  SVI Test Alpha RMSE: 0.9965 Np/m
+  SVI Test Alpha R²: -0.574
+  MCMC Test VWC RMSE: 3.102%
+  MCMC Test VWC R²: 0.517
+  MCMC Test Alpha RMSE: 0.5245 Np/m
+  MCMC Test Alpha R²: 0.564
+
+QUADRATIC TEST RESULTS:
+  SVI Test VWC RMSE: 2.167%
+  SVI Test VWC R²: 0.764
+  SVI Test Alpha RMSE: 0.2418 Np/m
+  SVI Test Alpha R²: 0.907
+  MCMC Test VWC RMSE: 2.161%
+  MCMC Test VWC R²: 0.766
+  MCMC Test Alpha RMSE: 0.2496 Np/m
+  MCMC Test Alpha R²: 0.901
+
+============================================================
+TRAINING COMPLETED SUCCESSFULLY!
+============================================================
+
+POWER MODEL RESULTS:
+  SVI VWC RMSE: 23.633%
+  SVI Final Loss: 1254.652
+  MCMC VWC RMSE: 3.084%
+
+QUADRATIC MODEL RESULTS:
+  SVI VWC RMSE: 2.121%
+  SVI Alpha RMSE: 0.2369 Np/m
+  SVI Final Loss: 19.633
+  MCMC VWC RMSE: 2.112%
+  MCMC Alpha RMSE: 0.2434 Np/m
+
+Results saved to: pipeline_results_pi50/regular_model/03_vwc_estimator
+Figures saved to: pipeline_results_pi50/regular_model/03_vwc_estimator/figures
+[22:37:07] [REGULAR] Evaluating regular pipeline on TEST data...
+[22:37:07] [REGULAR_TEST] Evaluating regular pipeline on test data...
+[22:37:07] [TEST_EVAL] Evaluating full_regression on 32 test samples
+[22:37:07] [TEST_EVAL] Evaluating VWC estimator on 32 test samples
+[22:37:07] [TEST_EVAL] VWC payload keys: ['model_type', 'parameters', 'posterior', 'metrics', 'porosity']
+[22:37:07] [REGULAR_TEST] Completed evaluations: ['full_regression', 'vwc_estimator']
+[22:37:07] [REGULAR_TEST] Test results saved to: pipeline_results_pi50/regular_model/03_vwc_estimator/test_evaluation.json
+[22:37:07] [PIPELINE] Completed REGULAR_PIPELINE in 1180.8s
+[22:37:07] [MAIN] Skipping differential model pipeline
+[22:37:07] [SUMMARY] Generating pipeline summary...
+[22:37:07] [SUMMARY] Pipeline summary saved to: pipeline_results_pi50/pipeline_summary.json
+[22:37:07] [MAIN] Pipeline completed successfully!
+[22:37:07] [MAIN] Results available in: pipeline_results_pi50
+[22:37:07] [MAIN] === PIPELINE SUMMARY ===
+[22:37:07] [MAIN] ✓ Regular model: Baseline → Full Regression → VWC Estimator
+[22:37:07] [MAIN] ✓ Train/Test split: 90%/10%
+[22:37:07] [MAIN] ✓ MCMC training: Enabled
+[2026-06-01 22:37:08] Step 3 complete.
+
+══════════════════════════════════════════════════════════════════
+[2026-06-01 22:37:08] ALL DONE
+══════════════════════════════════════════════════════════════════
+[2026-06-01 22:37:08] Result directories:
+[2026-06-01 22:37:08]   ✓  main (pi=1.0, LOVO+pooled)  →  pipeline_results/pipeline_summary.json
+[2026-06-01 22:37:08]   ✓  B2   (pi=2.0, pooled)  →  pipeline_results_pi20/pipeline_summary.json
+[2026-06-01 22:37:08]   ✓  B2   (pi=5.0, pooled)  →  pipeline_results_pi50/pipeline_summary.json
+[2026-06-01 22:37:08] 
+[2026-06-01 22:37:08] Full log saved to: run_all_20260601_174120.log
+[2026-06-01 22:37:08] To inspect B3 calibration:
+[2026-06-01 22:37:08]   python3 -c "import json; d=json.load(open('pipeline_results/pipeline_summary.json')); print(json.dumps(d['results'].get('b3_stage2_rssi',{}), indent=2))"
+[2026-06-01 22:37:08] To inspect LOVO:
+[2026-06-01 22:37:08]   python3 -c "import json; d=json.load(open('pipeline_results/pipeline_summary.json')); print(json.dumps(d['results'].get('lovo',{}), indent=2))"

@@ -833,95 +833,71 @@ def compare_training_methods(svi_metrics, mcmc_metrics, svi_timing, mcmc_timing)
 
 # ------------------------------ POSTERIOR PREDICTIVE ------------------------------ #
 @torch.no_grad()
-@torch.no_grad()
-def posterior_predictive_stage2_direct(df, guide, mapping, *, ns=500):
-    """Generate posterior predictive samples for Stage 2 direct delta_alpha estimation."""
-    
-    # Filter dataframe
-    df_use = _filter_df_for_antenna(df, mapping.get('keep_only_ant'), 
-                                   mapping.get('force_monostatic', False), 
-                                   mapping.get('require_tx_eq_rx', False))
-    
-    # Load stage1 payload
-    stage1_payload = {}  # You'll need to pass this properly
-    
-    # Create tensors
+def posterior_predictive_stage2_direct(df, guide, mapping, *, ns=500, stage1_payload=None):
+    """Posterior predictive for Stage 2: RSSI and delta_alpha samples.
+
+    Uses the UNCONDITIONED model closure so that the 'obs' (RSSI) site is
+    sampled from Normal(mu_pred, sigma_rx) rather than returning the observed
+    data.  This gives a genuine predictive distribution with non-zero sigma,
+    which is required for correct PICP/NLPD metrics and for B3 calibration.
+    """
+    if stage1_payload is None:
+        stage1_payload = {}
+
+    df_use = _filter_df_for_antenna(df, mapping.get('keep_only_ant'),
+                                    mapping.get('force_monostatic', False),
+                                    mapping.get('require_tx_eq_rx', False))
+
     y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T, meta = make_tensors_wet(
-        df_use, mapping.get('tx'), mapping.get('rx'), mapping.get('tag'), 
+        df_use, mapping.get('tx'), mapping.get('rx'), mapping.get('tag'),
         mapping.get('force_monostatic', False)
     )
-    
     tensors = (y, ptx, lam, D, depth, vwc_obs, sigma_emp, tx_idx, TXA, rx_idx, RXA, tag_idx, T)
-    
-    # Create model closure
-    model_closure = _build_stage2_model_closure_direct(
-        tensors, 
+
+    # Unconditioned model: 'obs' site is NOT locked to observed y_rssi, so
+    # Predictive can draw genuine forward samples.
+    uncond_model = _build_stage2_model_closure_unconditioned_direct(
+        tensors,
         stage1_payload=stage1_payload,
         tie_rx_to_tx=mapping.get('tie_rx_to_tx', True),
         learn_rssi_offset=mapping.get('learn_rssi_offset', False),
         rssi_resolution_db=mapping.get('rssi_resolution_db', DEFAULT_RSSI_RESOLUTION_DB),
-        replica_M=mapping.get('replica_M', 1)
+        replica_M=mapping.get('replica_M', 1),
     )
-    
-    # Sample predictions
-    y_samples, delta_alpha_samples = [], []
-    
-    for _ in range(ns):
-        guide_trace = poutine.trace(guide).get_trace()
-        model_trace = poutine.trace(poutine.replay(model_closure, guide_trace)).get_trace()
-        
-        # FIX: Check what parameter actually exists in the trace
-        available_params = list(model_trace.nodes.keys())
-        
-        # Try to find delta_alpha parameter with different possible names
-        delta_alpha_param = None
-        for param_name in ['delta_alpha_direct', 'delta_alpha_per_vwc', 'delta_alpha']:
-            if param_name in model_trace.nodes:
-                delta_alpha_param = model_trace.nodes[param_name]['value']
-                break
-        
-        if delta_alpha_param is None:
-            # Fallback: create dummy delta_alpha values
-            delta_alpha_param = torch.full((len(vwc_obs),), 0.05)  # Reasonable default
-        
-        # Get predicted RSSI
-        y_pred = model_trace.nodes.get('rssi_obs', model_trace.nodes.get('y', {'value': y}))['value']
-        
-        delta_alpha_samples.append(delta_alpha_param.clone())
-        y_samples.append(y_pred.clone())
-    
-    # Stack samples
-    delta_alpha_samples = torch.stack(delta_alpha_samples, dim=0) if delta_alpha_samples else torch.zeros(ns, len(y))
-    y_samples = torch.stack(y_samples, dim=0) if y_samples else torch.zeros(ns, len(y))
-    
-    # Calculate summary statistics
-    y_mean = torch.mean(y_samples, dim=0)
-    y_lo = torch.quantile(y_samples, 0.025, dim=0)
-    y_hi = torch.quantile(y_samples, 0.975, dim=0)
-    
-    # Calculate delta_alpha statistics
-    delta_alpha_mean = torch.mean(delta_alpha_samples, dim=0)
-    delta_alpha_lo = torch.quantile(delta_alpha_samples, 0.025, dim=0)
-    delta_alpha_hi = torch.quantile(delta_alpha_samples, 0.975, dim=0)
-    
+
+    predictive = Predictive(
+        uncond_model, guide=guide, num_samples=int(ns),
+        return_sites=["obs", "delta_alpha_direct", "delta_alpha_per_vwc"],
+    )
+    raw = {k: v.detach().cpu() for k, v in predictive().items()}
+
+    y_stack = raw["obs"]   # [ns, N]  — genuine predictive RSSI samples
+
+    # delta_alpha: prefer per-observation deterministic site; expand from per-VWC if needed
+    N = len(y)
+    if "delta_alpha_direct" in raw and raw["delta_alpha_direct"].ndim >= 2 and raw["delta_alpha_direct"].shape[-1] == N:
+        da_stack = raw["delta_alpha_direct"]                # [ns, N]
+    elif "delta_alpha_per_vwc" in raw:
+        vwc_frac = vwc_obs / 100.0 if float(vwc_obs.max()) > 1.0 else vwc_obs
+        _, vwc_idx = torch.unique(torch.round(vwc_frac * 1000) / 1000, return_inverse=True)
+        da_stack = raw["delta_alpha_per_vwc"][:, vwc_idx]  # [ns, N]
+    else:
+        da_stack = torch.zeros(int(ns), N)
+
+    y_mean  = y_stack.mean(dim=0)
+    y_lo    = torch.quantile(y_stack, 0.025, dim=0)
+    y_hi    = torch.quantile(y_stack, 0.975, dim=0)
+    da_mean = da_stack.mean(dim=0)
+    da_lo   = torch.quantile(da_stack, 0.025, dim=0)
+    da_hi   = torch.quantile(da_stack, 0.975, dim=0)
+
     return {
-        'y_samples': y_samples,
-        'y_mean': y_mean,           # ✅ ADD THIS
-        'y_lo': y_lo,               # ✅ ADD THIS  
-        'y_hi': y_hi,               # ✅ ADD THIS
-        'delta_alpha_direct': delta_alpha_samples,
-        'delta_alpha_mean': delta_alpha_mean,
-        'delta_alpha_lo': delta_alpha_lo,
-        'delta_alpha_hi': delta_alpha_hi,
-        'delta_alpha_stack': delta_alpha_samples, 
-        'tensors': [y],             # ✅ ADD THIS for compatibility
-        'y_stack': y_samples,       # ✅ ADD THIS for comprehensive metrics
-        'meta': {
-            'y_true': y,
-            'vwc_obs': vwc_obs,
-            'distance': D,
-            'depth': depth
-        }
+        'y_samples': y_stack, 'y_stack': y_stack,
+        'y_mean': y_mean, 'y_lo': y_lo, 'y_hi': y_hi,
+        'delta_alpha_direct': da_stack, 'delta_alpha_stack': da_stack,
+        'delta_alpha_mean': da_mean, 'delta_alpha_lo': da_lo, 'delta_alpha_hi': da_hi,
+        'tensors': [y],
+        'meta': {'y_true': y, 'vwc_obs': vwc_obs, 'distance': D, 'depth': depth},
     }
 
 def validation_metrics(y_true, y_mean, y_lo, y_hi):
@@ -1473,6 +1449,12 @@ def _parse_args():
                    help="SVI guide: mean_field=AutoNormal, full_rank=AutoMultivariateNormal.")
     p.add_argument("--prior_inflation", type=float, default=1.0,
                    help="Multiply Stage-1 posterior SDs by this factor before using as Stage-2 priors (B2 sensitivity).")
+    p.add_argument("--cal_csv", type=str, default=None,
+                   help="Calibration fold CSV (wet_cal.csv) for B3 RSSI recalibration. "
+                        "Requires --test_csv. Only relevant with --three_way_split preprocessing.")
+    p.add_argument("--test_csv", type=str, default=None,
+                   help="Test fold CSV (wet_test.csv) for B3 RSSI recalibration. "
+                        "Requires --cal_csv.")
     args = p.parse_args()
     if args.csv is None and args.data_dir is None: 
         p.error('You must provide either --csv or --data_dir for wet calibration data.')
@@ -1544,7 +1526,7 @@ def main():
     pyro.get_param_store().save(str(out_dir / 'pyro_param_store_stage2_direct.pt'))
     
     # Generate SVI posterior predictive samples
-    svi_ppc = posterior_predictive_stage2_direct(df=df, guide=guide, mapping=mapping, ns=args.ppc_samples)
+    svi_ppc = posterior_predictive_stage2_direct(df=df, guide=guide, mapping=mapping, ns=args.ppc_samples, stage1_payload=stage1_payload)
     y_true = svi_ppc['meta']['y_true']
     
     # Calculate validation metrics
@@ -1667,9 +1649,10 @@ def main():
             'columns': list(df.columns),
             'vwc_label_column': mapping.get('vwc_col', None)
         },
-        'sequential_prior_source': str(Path(args.stage1_posterior).resolve())
+        'sequential_prior_source': str(Path(args.stage1_posterior).resolve()),
+        'prior_inflation_applied': float(args.prior_inflation),
     }
-    
+
     # Add MCMC results if available
     if mcmc_results:
         run_summary.update({
@@ -1677,9 +1660,69 @@ def main():
             'method_comparison': method_comparison,
             'mcmc_timing': mcmc_timing
         })
-    
+
     # Save run summary
     save_json(out_dir / 'run_summary_stage2_direct.json', run_summary)
+
+    # ------------------------------ B3: RSSI recalibration ------------------------------ #
+    # Requires --cal_csv and --test_csv (produced when --three_way_split is used).
+    # Fits variance_recalibration and split_conformal on the cal-fold RSSI residuals,
+    # applies to the test fold, and reports raw vs recalibrated PICP/NLPD on RSSI.
+    if getattr(args, 'cal_csv', None) and getattr(args, 'test_csv', None):
+        try:
+            from calibration import calibrate_and_report, save_calibration_report
+            cal_df_b3  = load_experiment_dataframe(csv=args.cal_csv,  verbose=False,
+                                                   include_filename_col=False)
+            test_df_b3 = load_experiment_dataframe(csv=args.test_csv, verbose=False,
+                                                   include_filename_col=False)
+            if verbose:
+                print(f"[B3] Cal fold: {len(cal_df_b3)} rows | Test fold: {len(test_df_b3)} rows")
+
+            # Pad each fold to include ALL training VWC levels so the guide's plate size
+            # (K=n_train_levels) matches the model plate size when running predictive.
+            vwc_col_b3 = mapping.get('vwc_col', 'vwc')
+            train_levels = sorted(df[vwc_col_b3].unique())
+
+            def _pad_levels(df_new):
+                present = set(df_new[vwc_col_b3].unique())
+                extras = [df[df[vwc_col_b3] == lvl].iloc[:1]
+                          for lvl in train_levels if lvl not in present]
+                if extras:
+                    df_new = pd.concat([df_new] + extras, ignore_index=True)
+                return df_new, len(df_new) - len(extras)  # (padded_df, n_real_rows)
+
+            cal_padded,  n_cal_real  = _pad_levels(cal_df_b3)
+            test_padded, n_test_real = _pad_levels(test_df_b3)
+
+            cal_ppc_b3  = posterior_predictive_stage2_direct(
+                cal_padded,  guide, mapping, ns=args.ppc_samples, stage1_payload=stage1_payload
+            )
+            test_ppc_b3 = posterior_predictive_stage2_direct(
+                test_padded, guide, mapping, ns=args.ppc_samples, stage1_payload=stage1_payload
+            )
+
+            # Trim dummy padding rows so only genuine held-out observations are calibrated
+            y_cal     = cal_ppc_b3['meta']['y_true'][:n_cal_real].detach().cpu().numpy()
+            mu_cal    = cal_ppc_b3['y_mean'][:n_cal_real].detach().cpu().numpy()
+            sigma_cal = cal_ppc_b3['y_stack'][:, :n_cal_real].std(dim=0).detach().cpu().numpy()
+
+            y_test_b3     = test_ppc_b3['meta']['y_true'][:n_test_real].detach().cpu().numpy()
+            mu_test_b3    = test_ppc_b3['y_mean'][:n_test_real].detach().cpu().numpy()
+            sigma_test_b3 = test_ppc_b3['y_stack'][:, :n_test_real].std(dim=0).detach().cpu().numpy()
+
+            b3_report = calibrate_and_report(
+                mu_cal, sigma_cal, y_cal,
+                mu_test_b3, sigma_test_b3, y_test_b3,
+                alpha=0.05,
+                label="Stage-2 RSSI (dBm)",
+                n_boot=2000,
+                seed=args.seed,
+            )
+            save_calibration_report(out_dir / 'b3_calibration_report_rssi.json', b3_report)
+            if verbose:
+                print(f"[B3] Stage-2 RSSI calibration report → {out_dir / 'b3_calibration_report_rssi.json'}")
+        except Exception as _b3_err:
+            print(f"[B3] WARNING: RSSI recalibration failed ({_b3_err}); skipping.")
     
     # ------------------------------ PLOTS ------------------------------ #
     if not args.skip_plots:

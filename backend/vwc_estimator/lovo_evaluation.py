@@ -44,6 +44,8 @@ from vwc_estimator import (
     DEFAULT_POROSITY,
     fit_svi_model as _fit_vwc_svi,
     svi_parameter_samples,
+    predict_vwc_from_alpha_quadratic,
+    predict_vwc_from_alpha_log,
 )
 
 HELD_OUT_PRIOR_SCALE = 0.20
@@ -85,6 +87,7 @@ def run_lovo_fold(
     n_samples: int = _DEFAULT_N_SAMPLES,
     replica_M: int = 1,
     rssi_resolution_db: float = DEFAULT_RSSI_RESOLUTION_DB,
+    model_name_s3: str = "quadratic",
     verbose: bool = True,
 ) -> Dict:
     """Run one LOVO fold: train on N-1 levels, infer and predict held-out level."""
@@ -162,7 +165,7 @@ def run_lovo_fold(
 
     guide_s3, _tensors_s3, _train_info_s3, model_closure_s3 = _fit_vwc_svi(
         s3_df,
-        model_name="power",
+        model_name=model_name_s3,
         total_steps=total_steps_s3,
         lr=lr_s3,
         seed=seed,
@@ -197,25 +200,58 @@ def run_lovo_fold(
     total_alpha_s    = alpha_dry_held_s + da_held_s  # [N]
 
     # Step 6 — Propagate through Stage-3 inversion with paired samples
-    s3_draws = svi_parameter_samples(
-        guide_s3,
-        model_closure_s3,
-        num_samples=n_samples,
-        return_sites=["k", "p", "p_raw"],
-    )
-    k_s = s3_draws["k"].reshape(-1)
-    p_s = s3_draws.get("p")
-    if p_s is None:
-        p_s = 1.0 + torch.nn.functional.softplus(s3_draws["p_raw"].reshape(-1))
-    else:
-        p_s = p_s.reshape(-1)
+    if model_name_s3 == "quadratic":
+        s3_draws = svi_parameter_samples(
+            guide_s3,
+            model_closure_s3,
+            num_samples=n_samples,
+            return_sites=["a0", "a1", "a2_raw", "a2"],
+        )
+        a0_s = s3_draws["a0"].reshape(-1)
+        a1_s = s3_draws["a1"].reshape(-1)
+        a2_s = s3_draws.get("a2")
+        if a2_s is None:
+            a2_s = -torch.nn.functional.softplus(s3_draws["a2_raw"])
+        a2_s = a2_s.reshape(-1)
+        # predict_vwc_from_alpha_quadratic returns VWC as a fraction of porosity
+        vwc_pred_s_pct = predict_vwc_from_alpha_quadratic(
+            total_alpha_s, a0_s, a1_s, a2_s, porosity
+        ) * 100.0  # [n_samples], in %
 
-    # VWC = phi * (10^(alpha/(10*p)) / k)  (closed-form power-model inversion)
-    p_cl  = p_s.clamp_min(EPS)
-    k_cl  = k_s.clamp_min(EPS)
-    s_hat = torch.pow(10.0, total_alpha_s / (10.0 * p_cl)) / k_cl
-    s_hat = s_hat.clamp(0.0, 1.0)
-    vwc_pred_s_pct = porosity * s_hat * 100.0  # [n_samples], in %
+    elif model_name_s3 == "log":
+        s3_draws = svi_parameter_samples(
+            guide_s3,
+            model_closure_s3,
+            num_samples=n_samples,
+            return_sites=["a", "b"],
+        )
+        a_s = s3_draws["a"].reshape(-1)
+        b_s = s3_draws["b"].reshape(-1)
+        # predict_vwc_from_alpha_log: VWC% = exp((alpha-b)/a), returns fraction
+        vwc_pred_s_pct = predict_vwc_from_alpha_log(
+            total_alpha_s, a_s, b_s
+        ) * 100.0  # [n_samples], in %
+
+    else:
+        s3_draws = svi_parameter_samples(
+            guide_s3,
+            model_closure_s3,
+            num_samples=n_samples,
+            return_sites=["k", "p", "p_raw"],
+        )
+        k_s = s3_draws["k"].reshape(-1)
+        p_s = s3_draws.get("p")
+        if p_s is None:
+            p_s = 1.0 + torch.nn.functional.softplus(s3_draws["p_raw"].reshape(-1))
+        else:
+            p_s = p_s.reshape(-1)
+
+        # VWC = phi * (10^(alpha/(10*p)) / k)  (closed-form power-model inversion)
+        p_cl  = p_s.clamp_min(EPS)
+        k_cl  = k_s.clamp_min(EPS)
+        s_hat = torch.pow(10.0, total_alpha_s / (10.0 * p_cl)) / k_cl
+        s_hat = s_hat.clamp(0.0, 1.0)
+        vwc_pred_s_pct = porosity * s_hat * 100.0  # [n_samples], in %
 
     return {
         "fold_level_pct":      float(fold_level),
@@ -296,6 +332,7 @@ def run_lovo_sweep(
     n_samples: int = _DEFAULT_N_SAMPLES,
     replica_M: int = 1,
     rssi_resolution_db: float = DEFAULT_RSSI_RESOLUTION_DB,
+    model_name_s3: str = "quadratic",
     out_dir,
     verbose: bool = True,
 ) -> Dict:
@@ -327,6 +364,7 @@ def run_lovo_sweep(
             n_samples=n_samples,
             replica_M=replica_M,
             rssi_resolution_db=rssi_resolution_db,
+            model_name_s3=model_name_s3,
             verbose=verbose,
         )
         fold_results.append(result)
@@ -365,6 +403,7 @@ def run_lovo_sweep(
     summary = {
         "eval_mode":             "lovo",
         "inference_method":      "SVI (AutoNormal mean-field)",
+        "stage3_model":          model_name_s3,
         "coverage_note":         (
             "PICP values are pre-recalibration. AutoNormal mean-field underestimates "
             "posterior variance; reported coverage is a lower bound on true coverage."

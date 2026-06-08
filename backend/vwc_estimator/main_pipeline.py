@@ -430,14 +430,28 @@ def extract_alpha_wet_data_regular(config: PipelineConfig, logger: PipelineLogge
         
         alpha_wet_train_df.to_csv(train_path, index=False)
         alpha_wet_test_df.to_csv(test_path, index=False)
-        
+
         logger.info(f"Saved alpha_wet train data: {len(alpha_wet_train_df)} points → {train_path}", "EXTRACT")
         logger.info(f"Saved alpha_wet test data: {len(alpha_wet_test_df)} points → {test_path}", "EXTRACT")
-        
+
         # Log VWC-specific alpha_wet values for debugging
         logger.info(f"Train VWC levels: {sorted(alpha_wet_train_df['vwc'].unique())}", "EXTRACT")
         logger.info(f"Train alpha_wet range: [{alpha_wet_train_df['alpha_wet'].min():.4f}, {alpha_wet_train_df['alpha_wet'].max():.4f}] Np/m", "EXTRACT")
-        
+
+        # Cal fold — required for VWC-level B3 recalibration (Change 2)
+        if config.three_way_split:
+            wet_cal_path = config.data_dir / "wet_cal.csv"
+            if wet_cal_path.exists():
+                wet_cal = pd.read_csv(wet_cal_path)
+                alpha_wet_cal_df = extract_alpha_wet_from_full_regression(
+                    posterior_path, wet_cal, config, logger
+                )
+                cal_out = config.regular_vwc_dir / "alpha_wet_vwc_cal.csv"
+                alpha_wet_cal_df.to_csv(cal_out, index=False)
+                logger.info(f"Saved alpha_wet cal data: {len(alpha_wet_cal_df)} rows → {cal_out}", "EXTRACT")
+            else:
+                logger.info("wet_cal.csv not found — skipping cal alpha extraction (no three_way_split data?)", "EXTRACT")
+
         return alpha_wet_train_df, alpha_wet_test_df
         
     except Exception as e:
@@ -454,6 +468,211 @@ def extract_alpha_wet_data_differential(config: PipelineConfig, logger: Pipeline
     alpha_wet_df.to_csv(train_csv, index=False)
     logger.info(f"Saved differential train alpha_wet CSV to: {train_csv} ({len(alpha_wet_df)} rows)", "EXTRACT")
     return alpha_wet_df
+
+
+# =============================================================================
+# Utility: robust .pt loader (tolerates extra files appended to PyTorch ZIP)
+# =============================================================================
+
+def _load_pt_tolerant(pt_path: Path) -> Dict:
+    """Load a PyTorch .pt file even when the ZIP contains non-PyTorch entries.
+
+    PyTorch .pt files are ZIP archives whose entries must all be inside a
+    subdirectory named after the file stem.  When JSON reports happen to be
+    written into the same directory after torch.save(), some OS or zip tools
+    can append them into the archive, breaking torch.load().  This helper
+    cleans the ZIP on-the-fly into a temp file and loads from there.
+    """
+    try:
+        return torch.load(pt_path, map_location="cpu", weights_only=False)
+    except Exception:
+        import zipfile, tempfile
+        stem = Path(pt_path).stem
+        with tempfile.NamedTemporaryFile(suffix=".pt", delete=False) as tf:
+            tmp = Path(tf.name)
+        try:
+            with zipfile.ZipFile(pt_path, "r") as zin:
+                with zipfile.ZipFile(tmp, "w",
+                                     compression=zipfile.ZIP_STORED) as zout:
+                    for info in zin.infolist():
+                        if info.filename.startswith(stem + "/"):
+                            zout.writestr(info, zin.read(info.filename))
+            return torch.load(tmp, map_location="cpu", weights_only=False)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+# =============================================================================
+# C1 — Distance-error sensitivity (post-hoc, no retraining)
+# =============================================================================
+
+def distance_error_sensitivity(
+    test_df: pd.DataFrame,
+    beta_mean: float,
+    a_mean: float,
+    b_mean: float,
+    delta_d_grid_cm: List[float],
+    depth: float = 0.15,
+) -> Dict:
+    """C1: Post-hoc distance-error sensitivity for the log Stage-3 model.
+
+    Distance enters Stage-2 via  loss_dist = 40·β·log10(D).
+    A distance measurement error dd shifts the inferred alpha by
+        d_alpha = 40·β·log10((D+dd)/D) / (17.372·depth)
+    which propagates to a VWC bias via the log inversion
+        VWC_biased = VWC · exp(d_alpha / a)
+    """
+    D   = test_df["distance"].to_numpy(dtype=float)
+    vwc = test_df["vwc"].to_numpy(dtype=float)   # true VWC labels, %
+
+    per_dd: Dict = {}
+    for dd_cm in sorted(delta_d_grid_cm):
+        dd_m  = float(dd_cm) / 100.0
+        D_eff = np.maximum(D + dd_m, 1e-6)
+        d_alpha  = 40.0 * beta_mean * np.log10(D_eff / D) / (17.372 * depth)
+        dVWC_abs = np.abs(vwc * np.exp(d_alpha / a_mean) - vwc)
+        per_dd[str(float(dd_cm))] = {
+            "dd_cm":             float(dd_cm),
+            "mean_abs_dVWC_pct": float(np.mean(dVWC_abs)),
+            "std_dVWC_pct":      float(np.std(dVWC_abs)),
+            "max_abs_dVWC_pct":  float(np.max(dVWC_abs)),
+        }
+
+    return {
+        "model":           "log",
+        "beta_mean":       beta_mean,
+        "a_mean":          a_mean,
+        "b_mean":          b_mean,
+        "depth_m":         depth,
+        "delta_d_grid_cm": [float(x) for x in sorted(delta_d_grid_cm)],
+        "per_dd":          per_dd,
+    }
+
+
+def _run_c1_sensitivity(config: PipelineConfig, logger: PipelineLogger) -> None:
+    """Orchestrate C1: load posteriors, call distance_error_sensitivity, save outputs."""
+    import matplotlib.pyplot as plt
+    try:
+        # ── Stage-2 β ─────────────────────────────────────────────────────
+        s2_pt = config.full_dir / "posterior_stage2_direct_delta_alpha.pt"
+        if not s2_pt.exists():
+            logger.info("C1: Stage-2 posterior not found; skipping.", "C1"); return
+        s2 = _load_pt_tolerant(s2_pt)
+        beta_raw = s2.get("posterior", {}).get("beta", {}).get("mean", torch.tensor(1.0))
+        if torch.is_tensor(beta_raw):
+            beta_mean = float(beta_raw.detach().cpu().numpy().reshape(-1)[0])
+        else:
+            beta_mean = float(np.asarray(beta_raw).reshape(-1)[0])
+
+        # ── Stage-3 log a, b ──────────────────────────────────────────────
+        vwc_pt = config.regular_vwc_dir / "vwc_estimator.pt"
+        if not vwc_pt.exists():
+            logger.info("C1: VWC estimator payload not found; skipping.", "C1"); return
+        vwc_pl = torch.load(vwc_pt, map_location="cpu")
+        if vwc_pl.get("model_type") != "log":
+            logger.info(f"C1: primary model={vwc_pl.get('model_type')}, not log; skipping.", "C1")
+            return
+        post = vwc_pl.get("posterior", {})
+        def _pm(k):
+            v = post[k]
+            return float(v.detach().cpu().numpy().reshape(-1).mean() if torch.is_tensor(v)
+                         else np.asarray(v).reshape(-1).mean())
+        a_mean, b_mean = _pm("a"), _pm("b")
+
+        # ── test CSV ──────────────────────────────────────────────────────
+        test_csv = config.regular_vwc_dir / "alpha_wet_vwc_test.csv"
+        if not test_csv.exists():
+            logger.info("C1: alpha_wet_vwc_test.csv not found; skipping.", "C1"); return
+        tdf = pd.read_csv(test_csv)
+        if "distance" not in tdf.columns:
+            logger.info("C1: 'distance' column absent; skipping.", "C1"); return
+
+        logger.info(
+            f"C1: β={beta_mean:.4f}  a={a_mean:.4f}  b={b_mean:.4f}  N={len(tdf)}", "C1"
+        )
+
+        delta_d = [-5.0, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, 5.0]
+        result  = distance_error_sensitivity(tdf, beta_mean, a_mean, b_mean, delta_d)
+
+        # ── save JSON ─────────────────────────────────────────────────────
+        c1_path = config.regular_vwc_dir / "c1_distance_sensitivity.json"
+        with open(c1_path, "w") as f:
+            json.dump(result, f, indent=2)
+        logger.info(f"C1: JSON → {c1_path}", "C1")
+
+        # ── save figure ───────────────────────────────────────────────────
+        fig_dir = config.regular_vwc_dir / "figures"
+        fig_dir.mkdir(parents=True, exist_ok=True)
+        dd_vals   = [v["dd_cm"]             for v in result["per_dd"].values()]
+        mean_vals = [v["mean_abs_dVWC_pct"] for v in result["per_dd"].values()]
+
+        plt.figure(figsize=(6, 4))
+        plt.plot(dd_vals, mean_vals, "o-", linewidth=2, markersize=7)
+        plt.axvline(0, color="gray", linestyle="--", alpha=0.5)
+        plt.xlabel(r"Distance error $\Delta d$ [cm]")
+        plt.ylabel(r"Mean $|\Delta$VWC$|$ [\%VWC]")
+        plt.title("C1: distance-error sensitivity (log Stage-3)")
+        plt.grid(True, alpha=0.3)
+        plt.tight_layout()
+        fig_path = fig_dir / "c1_distance_sensitivity.pdf"
+        plt.savefig(fig_path, bbox_inches="tight")
+        plt.close()
+        logger.info(f"C1: figure → {fig_path}", "C1")
+
+    except Exception as _e:
+        logger.error(f"C1 distance-error sensitivity failed: {_e}", "C1")
+
+
+# =============================================================================
+# C2 — Preprocessing accounting
+# =============================================================================
+
+def preprocessing_accounting(config: PipelineConfig, logger: PipelineLogger) -> None:
+    """C2: Tally row counts and per-VWC-level distributions for all split CSVs."""
+    accounting: Dict = {
+        "out_dir":         str(config.out_dir),
+        "seed":            config.seed,
+        "three_way_split": config.three_way_split,
+        "splits":          {},
+    }
+
+    csv_specs = [
+        ("baseline_train", config.data_dir / "baseline_train.csv"),
+        ("baseline_cal",   config.data_dir / "baseline_cal.csv"),
+        ("baseline_test",  config.data_dir / "baseline_test.csv"),
+        ("wet_train",      config.data_dir / "wet_train.csv"),
+        ("wet_cal",        config.data_dir / "wet_cal.csv"),
+        ("wet_test",       config.data_dir / "wet_test.csv"),
+    ]
+
+    for name, path in csv_specs:
+        if not path.exists():
+            accounting["splits"][name] = {"exists": False}
+            continue
+        df = pd.read_csv(path)
+        entry: Dict = {"exists": True, "n_rows": int(len(df))}
+        if "vwc" in df.columns:
+            vc = df["vwc"].value_counts().sort_index()
+            entry["per_vwc_level"] = {str(int(k)): int(v) for k, v in vc.items()}
+            entry["vwc_levels"]    = sorted(int(x) for x in vc.index.tolist())
+        accounting["splits"][name] = entry
+        msg = f"{name}: {len(df)} rows"
+        if "vwc" in df.columns:
+            msg += f"  VWC levels={entry['vwc_levels']}"
+        logger.info(msg, "PREPROCESSING")
+
+    for prefix in ("baseline", "wet"):
+        total = sum(
+            accounting["splits"].get(f"{prefix}_{s}", {}).get("n_rows", 0)
+            for s in ("train", "cal", "test")
+        )
+        accounting[f"{prefix}_total_rows"] = int(total)
+
+    out_path = config.out_dir / "preprocessing_accounting.json"
+    with open(out_path, "w") as f:
+        json.dump(accounting, f, indent=2, default=str)
+    logger.info(f"Preprocessing accounting saved → {out_path}", "PREPROCESSING")
+
 
 def evaluate_regular_pipeline_on_test(config: PipelineConfig, logger: PipelineLogger) -> Dict:
     """Evaluate the complete regular pipeline on test data."""
@@ -887,12 +1106,18 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
         ]
 
         if not config.skip_mcmc:
-            cmd.extend(["--mcmc_samples", str(config.mcmc_samples), 
-                       "--mcmc_warmup", str(config.mcmc_warmup), 
+            cmd.extend(["--mcmc_samples", str(config.mcmc_samples),
+                       "--mcmc_warmup", str(config.mcmc_warmup),
                        "--mcmc_chains", str(config.mcmc_chains)])
         else:
             cmd.append("--skip_mcmc")
-        
+        if config.three_way_split:
+            baseline_cal_path  = config.data_dir / "baseline_cal.csv"
+            baseline_test_path = config.data_dir / "baseline_test.csv"
+            if baseline_cal_path.exists() and baseline_test_path.exists():
+                cmd.extend(["--cal_csv",  str(baseline_cal_path),
+                             "--test_csv", str(baseline_test_path)])
+
         run_command(cmd, logger, "BASELINE")
     
     # Verify baseline results exist
@@ -927,6 +1152,12 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
             ])
         else:
             cmd.append("--skip_mcmc")
+        if config.three_way_split:
+            wet_cal_path  = config.data_dir / "wet_cal.csv"
+            wet_test_path = config.data_dir / "wet_test.csv"
+            if wet_cal_path.exists() and wet_test_path.exists():
+                cmd.extend(["--cal_csv",  str(wet_cal_path),
+                             "--test_csv", str(wet_test_path)])
         run_command(cmd, logger, "FULL_REG")
     
     # 3. Extract alpha_wet data for VWC estimator
@@ -937,34 +1168,43 @@ def run_regular_pipeline(config: PipelineConfig, logger: PipelineLogger):
     logger.info("Running VWC estimator...", "REGULAR")
     cmd = [
         sys.executable, "vwc_estimator.py",
-        "--csv",      str(config.regular_vwc_dir / "alpha_wet_vwc_train.csv"),
-        "--test_csv", str(config.regular_vwc_dir / "alpha_wet_vwc_test.csv"),
-        "--out_dir",  str(config.regular_vwc_dir),
-        "--steps",    str(config.vwc_steps),
-        "--lr",       str(config.lr),
-        "--porosity", str(config.porosity),
+        "--csv",           str(config.regular_vwc_dir / "alpha_wet_vwc_train.csv"),
+        "--test_csv",      str(config.regular_vwc_dir / "alpha_wet_vwc_test.csv"),
+        "--out_dir",       str(config.regular_vwc_dir),
+        "--model",         "all",
+        "--primary_model", "log",
+        "--steps",         str(config.vwc_steps),
+        "--lr",            str(config.lr),
+        "--porosity",      str(config.porosity),
         "--training_scheme", "three_phase",
-        "--seed",     str(config.seed),
+        "--seed",          str(config.seed),
         "--posterior_samples", "5000",
         "--prediction_samples", "1000",
-        "--svi_guide", config.svi_guide,
+        "--svi_guide",     config.svi_guide,
     ]
-    
+
     if not config.skip_mcmc:
         cmd.extend([
             "--mcmc_samples", "1500",
-            "--mcmc_warmup", "800",
-            "--mcmc_chains", "2"
+            "--mcmc_warmup",  "800",
+            "--mcmc_chains",  str(config.mcmc_chains),
         ])
     else:
         cmd.append("--skip_mcmc")
-    
+    # VWC-level B3 calibration: pass cal CSV if it was produced by extract step
+    _vwc_cal_csv = config.regular_vwc_dir / "alpha_wet_vwc_cal.csv"
+    if _vwc_cal_csv.exists():
+        cmd.extend(["--cal_csv", str(_vwc_cal_csv)])
+
     run_command(cmd, logger, "VWC_EST_REG")
     
     # 5. EVALUATE on test data
     logger.info("Evaluating regular pipeline on TEST data...", "REGULAR")
     test_results = evaluate_regular_pipeline_on_test(config, logger)
-    
+
+    # C1: post-hoc distance-error sensitivity (no retraining)
+    _run_c1_sensitivity(config, logger)
+
     logger.end_stage("REGULAR_PIPELINE")
     return test_results
 
@@ -1044,13 +1284,70 @@ def generate_pipeline_summary(config: PipelineConfig, logger: PipelineLogger):
     result_files = [
         (config.baseline_dir / "run_summary.json", "baseline"),
         (config.full_dir / "run_summary.json", "full_regression"),
-        (config.regular_vwc_dir / "run_summary.json", "regular_vwc"),
+        (config.regular_vwc_dir / "run_summary_comprehensive.json", "regular_vwc"),
         (config.regular_vwc_dir / "test_evaluation.json", "regular_test"),
         (config.diff_dry_dir / "run_summary_stage1.json", "differential_dry"),
         (config.diff_wet_dir / "run_summary_stage2.json", "differential_wet"),
         (config.diff_vwc_dir / "run_summary.json", "differential_vwc"),
-        (config.diff_vwc_dir / "test_evaluation.json", "differential_test")
+        (config.diff_vwc_dir / "test_evaluation.json", "differential_test"),
     ]
+
+    # B3 calibration reports (Stage-1 and Stage-2 RSSI recalibration)
+    b3_files = [
+        (config.baseline_dir    / "b3_calibration_report_rssi.json", "b3_stage1_rssi"),
+        (config.full_dir        / "b3_calibration_report_rssi.json", "b3_stage2_rssi"),
+        (config.regular_vwc_dir / "b3_calibration_report_vwc.json",  "b3_vwc"),
+    ]
+    for b3_path, b3_key in b3_files:
+        if b3_path.exists():
+            try:
+                with open(b3_path) as f:
+                    b3_data = json.load(f)
+                hl = b3_data.get("headline", {})
+                var = b3_data.get("variance", {})
+                conf = b3_data.get("conformal", {})
+                raw_m = b3_data.get("raw", {}).get("test_metrics", {})
+                summary["results"][b3_key] = {
+                    "completed": True,
+                    "file": str(b3_path),
+                    "n_cal": hl.get("n_cal"),
+                    "n_test": hl.get("n_test"),
+                    "target_coverage_pct": hl.get("target_coverage_pct"),
+                    "raw_picp_test":       raw_m.get("picp"),
+                    "raw_mae_test":        raw_m.get("mae"),
+                    "variance_s_scale":    var.get("s_scale"),
+                    "variance_picp_test":  var.get("test_metrics", {}).get("picp"),
+                    "conformal_q":         conf.get("q"),
+                    "conformal_picp_test": conf.get("test_metrics", {}).get("picp"),
+                }
+            except Exception as e:
+                summary["results"][b3_key] = {"completed": False, "error": str(e)}
+
+    # LOVO summary
+    lovo_path = config.out_dir / "lovo_evaluation" / "lovo_summary.json"
+    if lovo_path.exists():
+        try:
+            with open(lovo_path) as f:
+                lovo_data = json.load(f)
+            agg = lovo_data.get("aggregate_metrics", {})
+            summary["results"]["lovo"] = {
+                "completed": True,
+                "file": str(lovo_path),
+                "stage3_model": lovo_data.get("stage3_model"),
+                "n_folds": lovo_data.get("n_folds"),
+                "vwc_levels_pct": lovo_data.get("vwc_levels_pct"),
+                "vwc_mae_pct":   agg.get("vwc_mae_pct"),
+                "vwc_rmse_pct":  agg.get("vwc_rmse_pct"),
+                "vwc_r2":        agg.get("vwc_r2"),
+                "nlpd":          agg.get("nlpd"),
+                "PICP_50":       agg.get("PICP_50"),
+                "PICP_80":       agg.get("PICP_80"),
+                "PICP_90":       agg.get("PICP_90"),
+                "PICP_95":       agg.get("PICP_95"),
+                "per_level_table": lovo_data.get("per_level_table"),
+            }
+        except Exception as e:
+            summary["results"]["lovo"] = {"completed": False, "error": str(e)}
     
     for result_file, stage_name in result_files:
         if result_file.exists():
@@ -1245,12 +1542,54 @@ def extract_alpha_wet_from_full_regression(posterior_path: Path, wet_data: pd.Da
     if "vwc" not in estimates_df.columns or "alpha_wet" not in estimates_df.columns:
         raise ValueError(f"Expected 'vwc' and 'alpha_wet' columns in {csv_path}. Found: {list(estimates_df.columns)}")
 
-    # Aggregate to one (mean, std) per VWC level — these are training posterior means
-    level_stats = (
-        estimates_df.groupby("vwc")
-        .agg(alpha_wet=("alpha_wet", "mean"), alpha_wet_std=("alpha_wet_std", "mean"))
-        .reset_index()
-    )
+    # Aggregate per VWC level — one (mean, std) row per level.
+    # alpha_wet_std is the PROPER noise to give Stage-3:
+    #   sqrt( (sigma_rx / (17.372 · depth))²  +  stage2_posterior_std² )
+    # where sigma_rx is the RSSI measurement noise from Stage-2 (converts to
+    # alpha-space via the path-loss formula), and stage2_posterior_std is the
+    # SVI/MCMC posterior std of delta_alpha per VWC level.
+    # This ensures Stage-3's obs_noise_scale is not driven to zero by a "perfect fit"
+    # on the level-mean data, and that VWC intervals reflect real measurement noise.
+    _DEPTH   = 0.15          # m  (constant tag burial depth from preprocessing)
+    _FACTOR  = 17.372        # 2*(20/ln10), the dBm → Np/m conversion factor
+    _STD_FLOOR = 0.05        # Np/m floor (matches ALPHA_WET_STD_FLOOR in vwc_estimator.py)
+
+    # Stage-2 sigma_rx → alpha-space noise
+    try:
+        s2_payload = _load_pt_tolerant(posterior_path)
+        _sigma_rx = s2_payload.get("posterior", {}).get("sigma_rx", {}).get("mean")
+        if _sigma_rx is not None:
+            if torch.is_tensor(_sigma_rx):
+                _sigma_rx = float(_sigma_rx.detach().cpu().numpy().reshape(-1)[0])
+            sigma_rx_alpha = float(_sigma_rx) / (_FACTOR * _DEPTH)   # Np/m
+        else:
+            sigma_rx_alpha = 0.0
+    except Exception:
+        sigma_rx_alpha = 0.0
+
+    grp = estimates_df.groupby("vwc")
+    _mean_alpha = grp["alpha_wet"].mean()
+    _svi_std    = (grp["alpha_wet_std"].mean()
+                   if "alpha_wet_std" in estimates_df.columns
+                   else pd.Series(0.0, index=_mean_alpha.index))
+
+    # Combined uncertainty: RSSI measurement noise + Stage-2 posterior std
+    _combined_std = np.sqrt(sigma_rx_alpha**2 + _svi_std.values**2).clip(_STD_FLOOR)
+
+    level_stats = pd.DataFrame({
+        "vwc":           _mean_alpha.index,
+        "alpha_wet":     _mean_alpha.values,
+        "alpha_wet_std": _combined_std,
+    }).reset_index(drop=True)
+
+    for _, row in level_stats.iterrows():
+        old_val = float(_svi_std.loc[row["vwc"]])
+        logger.info(
+            f"VWC={int(row['vwc'])}%  alpha_wet={row['alpha_wet']:.4f} Np/m  "
+            f"alpha_wet_std={row['alpha_wet_std']:.4f}  "
+            f"[sigma_rx_term={sigma_rx_alpha:.4f}  svi_std={old_val:.4f}]",
+            "EXTRACT"
+        )
     logger.info(f"Stage-2 posterior means per VWC level: {level_stats['vwc'].tolist()}", "EXTRACT")
 
     # Match each wet_data measurement to its level — genuine one-row-per-measurement result
@@ -1497,7 +1836,9 @@ def evaluate_vwc_estimator_on_test(vwc_estimator_path: Path, alpha_wet_test_data
     CIs for MAE, RMSE, R2, PICP, and NLPD.  All VWC metrics are in %VWC.
     """
     try:
-        from vwc_estimator import predict_vwc_from_alpha_power, predict_vwc_from_alpha_quadratic
+        from vwc_estimator import (predict_vwc_from_alpha_power,
+                                    predict_vwc_from_alpha_quadratic,
+                                    predict_vwc_from_alpha_log)
         from metrics_utils import bootstrap_metric_cis
 
         logger.info(f"Evaluating VWC estimator on {len(alpha_wet_test_data)} test samples", "TEST_EVAL")
@@ -1532,13 +1873,27 @@ def evaluate_vwc_estimator_on_test(vwc_estimator_path: Path, alpha_wet_test_data
             p_s = _to_tensor(posterior['p'])
             logger.info(f"SVI posterior: k={float(k_s.mean()):.4f}+-{float(k_s.std()):.4f}, "
                         f"p={float(p_s.mean()):.4f}+-{float(p_s.std()):.4f}, phi={porosity}", "TEST_EVAL")
-            # [n_samples, N_test] in fraction; multiply by 100 for %VWC
             vwc_pred_samps = predict_vwc_from_alpha_power(alpha_obs, k_s, p_s, porosity) * 100.0
             vwc_pred_mean  = vwc_pred_samps.mean(dim=0).numpy()
             m = bootstrap_metric_cis(vwc_true_pct, vwc_pred_mean,
                                      vwc_pred_samps.numpy(), n_boot=2000, seed=42)
             m.update({"inference": "SVI", "vwc_units": "pct_vwc",
                       "inversion": "s=10^(alpha/(10p))/k, VWC=phi*s*100",
+                      "eval_mode": "pooled_interpolation",
+                      "test_set_note": "alpha_wet from Stage-2 posterior mean at matching VWC level"})
+            results['svi'] = m
+
+        elif model_type == 'log' and 'a' in posterior and 'b' in posterior:
+            a_s = _to_tensor(posterior['a'])
+            b_s = _to_tensor(posterior['b'])
+            logger.info(f"SVI posterior: a={float(a_s.mean()):.4f}+-{float(a_s.std()):.4f}, "
+                        f"b={float(b_s.mean()):.4f}+-{float(b_s.std()):.4f}", "TEST_EVAL")
+            vwc_pred_samps = predict_vwc_from_alpha_log(alpha_obs, a_s, b_s) * 100.0
+            vwc_pred_mean  = vwc_pred_samps.mean(dim=0).numpy()
+            m = bootstrap_metric_cis(vwc_true_pct, vwc_pred_mean,
+                                     vwc_pred_samps.numpy(), n_boot=2000, seed=42)
+            m.update({"inference": "SVI", "vwc_units": "pct_vwc",
+                      "inversion": "VWC%=exp((alpha-b)/a)",
                       "eval_mode": "pooled_interpolation",
                       "test_set_note": "alpha_wet from Stage-2 posterior mean at matching VWC level"})
             results['svi'] = m
@@ -1556,6 +1911,15 @@ def evaluate_vwc_estimator_on_test(vwc_estimator_path: Path, alpha_wet_test_data
                                                vwc_pred_samps_m.numpy(), n_boot=2000, seed=42)
                     m_mc.update({"inference": "MCMC", "vwc_units": "pct_vwc",
                                  "inversion": "s=10^(alpha/(10p))/k, VWC=phi*s*100",
+                                 "eval_mode": "pooled_interpolation"})
+                    results['mcmc'] = m_mc
+                elif model_type == 'log' and 'a' in samps and 'b' in samps:
+                    a_m = _to_tensor(samps['a']); b_m = _to_tensor(samps['b'])
+                    vwc_pred_samps_m = predict_vwc_from_alpha_log(alpha_obs, a_m, b_m) * 100.0
+                    m_mc = bootstrap_metric_cis(vwc_true_pct, vwc_pred_samps_m.mean(dim=0).numpy(),
+                                               vwc_pred_samps_m.numpy(), n_boot=2000, seed=42)
+                    m_mc.update({"inference": "MCMC", "vwc_units": "pct_vwc",
+                                 "inversion": "VWC%=exp((alpha-b)/a)",
                                  "eval_mode": "pooled_interpolation"})
                     results['mcmc'] = m_mc
             except Exception as me:
@@ -1624,10 +1988,16 @@ def main():
         else:
             logger.info("Skipping preprocessing (using existing files)", "MAIN")
         
+        # C2: preprocessing accounting (runs regardless of skip_preprocessing)
+        try:
+            preprocessing_accounting(config, logger)
+        except Exception as _pa_err:
+            logger.error(f"Preprocessing accounting failed: {_pa_err}", "MAIN")
+
         # Store results for final comparison
         regular_results = None
         differential_results = None
-        
+
         # Regular model pipeline (skip when eval_mode==lovo)
         run_regular = not config.skip_regular and config.eval_mode != "lovo"
         if run_regular:
@@ -1707,6 +2077,7 @@ def main():
                 n_samples=2000,
                 replica_M=config.replica_M_full,
                 rssi_resolution_db=1.0,
+                model_name_s3="log",
                 out_dir=config.out_dir / "lovo_evaluation",
                 verbose=config.verbose,
             )

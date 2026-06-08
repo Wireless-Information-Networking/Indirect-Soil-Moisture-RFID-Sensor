@@ -1,0 +1,506 @@
+{
+  "experiment": "vwc_attenuation_estimator",
+  "data_points": 172,
+  "test_data_points": 32,
+  "porosity": 0.45,
+  "models_trained": [
+    "power",
+    "quadratic",
+    "log"
+  ],
+  "best_model": "log",
+  "primary_model_note": "log is the primary model: \u0394\u03b1 = a\u00b7ln(VWC%) + b  (a>0, b typically negative; monotone; closed-form inversion VWC%=exp((\u03b1\u2212b)/a)). p_reg=2, p_total=3. DOF diagnostics use n=distinct VWC levels.",
+  "results": {
+    "power": {
+      "svi": {
+        "mae": 23.8961124420166,
+        "rmse": 24.09210968017578,
+        "mean_ci90_width": 36.886531829833984,
+        "final_loss": 697.1423346698284,
+        "dof_diagnostics": {
+          "n_levels": 4,
+          "p_reg": 2,
+          "p_total_with_noise": 3,
+          "r2_levels": -2.04903,
+          "adj_r2_levels": -8.147091,
+          "aic_levels": 8.5506,
+          "bic_levels": 6.7094,
+          "rss_levels": 7.56804603
+        }
+      },
+      "mcmc": {
+        "mae": 2.598337411880493,
+        "rmse": 3.035210371017456,
+        "mean_ci90_width": 0.5407447218894958
+      },
+      "test": {
+        "svi": {
+          "vwc_mae": 24.383899688720703,
+          "vwc_rmse": 24.577299118041992,
+          "vwc_mean_ci90_width": 36.17258834838867,
+          "alpha_mae": 0.8419783115386963,
+          "alpha_rmse": 0.997842013835907,
+          "test_data_points": 32,
+          "picp_90": 0.5625,
+          "calibration_error_90": 0.3375,
+          "mpiw_90": 36.17259216308594,
+          "nlpd": 5.22504997253418,
+          "picp_95": 0.75,
+          "calibration_error_95": 0.19999999999999996,
+          "mpiw_95": 38.74685287475586,
+          "vwc_r2": -29.296863555908203,
+          "alpha_r2": -0.5784909725189209,
+          "N_test": 32,
+          "vwc_units": "pct_vwc",
+          "mae_ci95": [
+            23.325859785079956,
+            25.39064856171608
+          ],
+          "rmse_ci95": [
+            23.519052354531187,
+            25.571221268939247
+          ],
+          "r2_ci95": [
+            -43.3593429710396,
+            -22.960666533219378
+          ],
+          "picp_50": 0.0,
+          "picp_50_ci95": [
+            0.0,
+            0.0
+          ],
+          "picp_80": 0.25,
+          "picp_80_ci95": [
+            0.125,
+            0.40625
+          ],
+          "picp_90_ci95": [
+            0.40625,
+            0.75
+          ],
+          "picp_95_ci95": [
+            0.59375,
+            0.90625
+          ],
+          "nlpd_ci95": [
+            5.10893837691168,
+            5.335598660499867
+          ],
+          "bootstrap_n_resamples": 2000,
+          "eval_mode": "pooled_interpolation"
+        },
+        "mcmc": {
+          "vwc_mae": 2.618577718734741,
+          "vwc_rmse": 3.06398606300354,
+          "vwc_mean_ci90_width": 0.5438050031661987,
+          "alpha_mae": 0.44625234603881836,
+          "alpha_rmse": 0.5465741753578186,
+          "test_data_points": 32,
+          "picp_90": 0.0,
+          "calibration_error_90": 0.9,
+          "mpiw_90": 0.5438050031661987,
+          "nlpd": 192.64503479003906,
+          "picp_95": 0.0,
+          "calibration_error_95": 0.95,
+          "mpiw_95": 0.6572096347808838,
+          "vwc_r2": 0.5291279554367065,
+          "alpha_r2": 0.5263943672180176,
+          "N_test": 32,
+          "vwc_units": "pct_vwc",
+          "mae_ci95": [
+            2.0544047355651855,
+            3.182938584685325
+          ],
+          "rmse_ci95": [
+            2.45882895576891,
+            3.588004135293386
+          ],
+          "r2_ci95": [
+            0.3508803572740149,
+            0.5986829032613676
+          ],
+          "picp_50": 0.0,
+          "picp_50_ci95": [
+            0.0,
+            0.0
+          ],
+          "picp_80": 0.0,
+          "picp_80_ci95": [
+            0.0,
+            0.0
+          ],
+          "picp_90_ci95": [
+            0.0,
+            0.0
+          ],
+          "picp_95_ci95": [
+            0.0,
+            0.0
+          ],
+          "nlpd_ci95": [
+            119.29371202640019,
+            269.4646203935551
+          ],
+          "bootstrap_n_resamples": 2000,
+          "eval_mode": "pooled_interpolation"
+        }
+      }
+    },
+    "quadratic": {
+      "svi": {
+        "mae_alpha": 0.1209801733493805,
+        "rmse_alpha": 0.1557188332080841,
+        "mae": 0.6780428290367126,
+        "rmse": 0.8469234704971313,
+        "mean_ci90_width": 1.6614173650741577,
+        "final_loss": -83.1247239131456,
+        "dof_diagnostics": {
+          "n_levels": 4,
+          "p_reg": 3,
+          "p_total_with_noise": 4,
+          "r2_levels": 0.962635,
+          "adj_r2_levels": NaN,
+          "aic_levels": -7.0569,
+          "bic_levels": -9.5117,
+          "rss_levels": 0.09274304
+        },
+        "fit_diagnostics": {
+          "a0_pm": -0.7541,
+          "a1_pm": 8.583,
+          "a2_pm": -0.4703,
+          "s_max": 0.3556,
+          "s_star": 9.1243,
+          "s_star_monotonic": true,
+          "alpha_at_s_max": 2.9923,
+          "alpha_global_max_of_curve": 39.1572,
+          "max_obs_alpha": 2.0117,
+          "curve_reaches_max_obs": true,
+          "fit_table": {
+            "vwc_4": {
+              "s": 0.0889,
+              "alpha_obs": 0.0066,
+              "alpha_hat": 0.0051,
+              "residual": -0.0015
+            },
+            "vwc_8": {
+              "s": 0.1778,
+              "alpha_obs": 0.7901,
+              "alpha_hat": 0.7569,
+              "residual": -0.0332
+            },
+            "vwc_12": {
+              "s": 0.2667,
+              "alpha_obs": 1.7021,
+              "alpha_hat": 1.5012,
+              "residual": -0.2008
+            },
+            "vwc_16": {
+              "s": 0.3556,
+              "alpha_obs": 2.0117,
+              "alpha_hat": 2.2382,
+              "residual": 0.2265
+            }
+          }
+        }
+      },
+      "mcmc": {
+        "mae_alpha": 0.10866491496562958,
+        "rmse_alpha": 0.12671610713005066,
+        "mae": 3.3205833435058594,
+        "rmse": 3.588622570037842,
+        "mean_ci90_width": 28.082843780517578
+      },
+      "test": {
+        "svi": {
+          "vwc_mae": 0.704692542552948,
+          "vwc_rmse": 0.8676289319992065,
+          "vwc_mean_ci90_width": 1.6803392171859741,
+          "alpha_mae": 0.12578633427619934,
+          "alpha_rmse": 0.1601475030183792,
+          "test_data_points": 32,
+          "picp_90": 0.5,
+          "calibration_error_90": 0.4,
+          "mpiw_90": 1.6803394556045532,
+          "nlpd": 1.032397985458374,
+          "picp_95": 1.0,
+          "calibration_error_95": 0.050000000000000044,
+          "mpiw_95": 2.0104851722717285,
+          "vwc_r2": 0.9622430205345154,
+          "alpha_r2": 0.9593408107757568,
+          "N_test": 32,
+          "vwc_units": "pct_vwc",
+          "mae_ci95": [
+            0.536879625171423,
+            0.8813959505409001
+          ],
+          "rmse_ci95": [
+            0.7267217814865329,
+            0.9930382102549008
+          ],
+          "r2_ci95": [
+            0.9344127520514368,
+            0.9743706796718684
+          ],
+          "picp_50": 0.4375,
+          "picp_50_ci95": [
+            0.25,
+            0.59375
+          ],
+          "picp_80": 0.4375,
+          "picp_80_ci95": [
+            0.25,
+            0.59375
+          ],
+          "picp_90_ci95": [
+            0.3125,
+            0.65625
+          ],
+          "picp_95_ci95": [
+            1.0,
+            1.0
+          ],
+          "nlpd_ci95": [
+            0.6310337843661981,
+            1.4283846419473827
+          ],
+          "bootstrap_n_resamples": 2000,
+          "eval_mode": "pooled_interpolation"
+        },
+        "mcmc": {
+          "vwc_mae": 3.292895793914795,
+          "vwc_rmse": 3.558039903640747,
+          "vwc_mean_ci90_width": 27.833816528320312,
+          "alpha_mae": 0.11258190125226974,
+          "alpha_rmse": 0.12847714126110077,
+          "test_data_points": 32,
+          "picp_90": 0.71875,
+          "calibration_error_90": 0.18125000000000002,
+          "mpiw_90": 27.83382225036621,
+          "nlpd": 3.100365161895752,
+          "picp_95": 0.75,
+          "calibration_error_95": 0.19999999999999996,
+          "mpiw_95": 31.29096221923828,
+          "vwc_r2": 0.3650333881378174,
+          "alpha_r2": 0.9738320112228394,
+          "N_test": 32,
+          "vwc_units": "pct_vwc",
+          "mae_ci95": [
+            2.8269017569720747,
+            3.7372714333236217
+          ],
+          "rmse_ci95": [
+            3.0856577178880165,
+            3.9722874177251373
+          ],
+          "r2_ci95": [
+            0.06625377575286076,
+            0.5289624057542965
+          ],
+          "picp_50": 0.4375,
+          "picp_50_ci95": [
+            0.28125,
+            0.625
+          ],
+          "picp_80": 0.4375,
+          "picp_80_ci95": [
+            0.28125,
+            0.625
+          ],
+          "picp_90_ci95": [
+            0.5625,
+            0.875
+          ],
+          "picp_95_ci95": [
+            0.59375,
+            0.90625
+          ],
+          "nlpd_ci95": [
+            3.018932423948441,
+            3.183097004944581
+          ],
+          "bootstrap_n_resamples": 2000,
+          "eval_mode": "pooled_interpolation"
+        }
+      }
+    },
+    "log": {
+      "svi": {
+        "mae_alpha": 0.06696057319641113,
+        "rmse_alpha": 0.09178365767002106,
+        "mae": 0.7666293978691101,
+        "rmse": 0.8992926478385925,
+        "mean_ci90_width": 1.975235104560852,
+        "final_loss": -97.90503737790537,
+        "dof_diagnostics": {
+          "n_levels": 4,
+          "p_reg": 2,
+          "p_total_with_noise": 3,
+          "r2_levels": 0.988525,
+          "adj_r2_levels": 0.965575,
+          "aic_levels": -13.7791,
+          "bic_levels": -15.6202,
+          "rss_levels": 0.02848198
+        },
+        "fit_diagnostics": {
+          "a_pm": 1.8597,
+          "b_pm": -3.0706,
+          "monotonic": true,
+          "alpha_at_max_vwc": 2.0857,
+          "max_obs_alpha": 2.0117,
+          "curve_reaches_max_obs": true,
+          "fit_table": {
+            "vwc_4": {
+              "vwc_pct": 4,
+              "alpha_obs": 0.0066,
+              "alpha_hat": 0.0,
+              "residual": -0.0066
+            },
+            "vwc_8": {
+              "vwc_pct": 8,
+              "alpha_obs": 0.7901,
+              "alpha_hat": 0.7967,
+              "residual": 0.0066
+            },
+            "vwc_12": {
+              "vwc_pct": 12,
+              "alpha_obs": 1.7021,
+              "alpha_hat": 1.5507,
+              "residual": -0.1513
+            },
+            "vwc_16": {
+              "vwc_pct": 16,
+              "alpha_obs": 2.0117,
+              "alpha_hat": 2.0857,
+              "residual": 0.0741
+            }
+          }
+        }
+      },
+      "mcmc": {
+        "mae_alpha": 0.07027323544025421,
+        "rmse_alpha": 0.09441400319337845,
+        "mae": 0.8018121719360352,
+        "rmse": 0.9332356452941895,
+        "mean_ci90_width": 2.0120136737823486
+      },
+      "test": {
+        "svi": {
+          "vwc_mae": 0.8024507164955139,
+          "vwc_rmse": 0.92116379737854,
+          "vwc_mean_ci90_width": 2.023319721221924,
+          "alpha_mae": 0.06862842291593552,
+          "alpha_rmse": 0.092631496489048,
+          "test_data_points": 32,
+          "picp_90": 0.75,
+          "calibration_error_90": 0.15000000000000002,
+          "mpiw_90": 2.023320198059082,
+          "nlpd": 15.130982398986816,
+          "picp_95": 0.75,
+          "calibration_error_95": 0.19999999999999996,
+          "mpiw_95": 2.3768208026885986,
+          "vwc_r2": 0.9574398398399353,
+          "alpha_r2": 0.9863969683647156,
+          "N_test": 32,
+          "vwc_units": "pct_vwc",
+          "mae_ci95": [
+            0.6420478120446205,
+            0.9446576137095689
+          ],
+          "rmse_ci95": [
+            0.7948284243152983,
+            1.0235045092034674
+          ],
+          "r2_ci95": [
+            0.9377210674563716,
+            0.9682613899901609
+          ],
+          "picp_50": 0.40625,
+          "picp_50_ci95": [
+            0.25,
+            0.5632812499999957
+          ],
+          "picp_80": 0.4375,
+          "picp_80_ci95": [
+            0.28125,
+            0.625
+          ],
+          "picp_90_ci95": [
+            0.59375,
+            0.90625
+          ],
+          "picp_95_ci95": [
+            0.59375,
+            0.90625
+          ],
+          "nlpd_ci95": [
+            6.5942755736860965,
+            23.882939224196484
+          ],
+          "bootstrap_n_resamples": 2000,
+          "eval_mode": "pooled_interpolation"
+        },
+        "mcmc": {
+          "vwc_mae": 0.8284629583358765,
+          "vwc_rmse": 0.9469162225723267,
+          "vwc_mean_ci90_width": 2.0710368156433105,
+          "alpha_mae": 0.0721413865685463,
+          "alpha_rmse": 0.0952705442905426,
+          "test_data_points": 32,
+          "picp_90": 0.75,
+          "calibration_error_90": 0.15000000000000002,
+          "mpiw_90": 2.0710368156433105,
+          "nlpd": 7.195666790008545,
+          "picp_95": 0.75,
+          "calibration_error_95": 0.19999999999999996,
+          "mpiw_95": 2.474665880203247,
+          "vwc_r2": 0.9550269246101379,
+          "alpha_r2": 0.985610842704773,
+          "N_test": 32,
+          "vwc_units": "pct_vwc",
+          "mae_ci95": [
+            0.6678559310734272,
+            0.9747660614550113
+          ],
+          "rmse_ci95": [
+            0.8143991064855284,
+            1.060673084488551
+          ],
+          "r2_ci95": [
+            0.9348587617257905,
+            0.9660836019014037
+          ],
+          "picp_50": 0.4375,
+          "picp_50_ci95": [
+            0.28125,
+            0.625
+          ],
+          "picp_80": 0.4375,
+          "picp_80_ci95": [
+            0.28125,
+            0.625
+          ],
+          "picp_90_ci95": [
+            0.59375,
+            0.90625
+          ],
+          "picp_95_ci95": [
+            0.59375,
+            0.90625
+          ],
+          "nlpd_ci95": [
+            3.5442564676024353,
+            11.013748463751824
+          ],
+          "bootstrap_n_resamples": 2000,
+          "eval_mode": "pooled_interpolation"
+        }
+      }
+    }
+  },
+  "files_generated": {
+    "best_model": "posterior_vwc_model_best.pt",
+    "estimator": "vwc_estimator.pt",
+    "summary": "run_summary_comprehensive.json",
+    "figures": "figures"
+  }
+}

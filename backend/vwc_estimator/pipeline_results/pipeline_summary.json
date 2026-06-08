@@ -1,7 +1,7 @@
 {
   "pipeline_info": {
     "version": "1.0.0",
-    "timestamp": "2026-06-01T09:01:25.495146",
+    "timestamp": "2026-06-05T14:07:04.779447",
     "seed": 42,
     "train_split": 0.9
   },
@@ -12,24 +12,177 @@
     "vwc_steps": 4000,
     "learning_rate": 0.004,
     "mcmc_enabled": true,
-    "mcmc_samples": 2000
+    "mcmc_samples": 1500
   },
   "results": {
+    "b3_stage1_rssi": {
+      "completed": true,
+      "file": "pipeline_results/regular_model/01_baseline/b3_calibration_report_rssi.json",
+      "n_cal": 16,
+      "n_test": 16,
+      "target_coverage_pct": 95.0,
+      "raw_picp_test": 0.625,
+      "raw_mae_test": 0.7703704833984375,
+      "variance_s_scale": 1.8897065113067628,
+      "variance_picp_test": 1.0,
+      "conformal_q": "inf",
+      "conformal_picp_test": 1.0
+    },
+    "b3_stage2_rssi": {
+      "completed": true,
+      "file": "pipeline_results/regular_model/02_full_regression/b3_calibration_report_rssi.json",
+      "n_cal": 32,
+      "n_test": 32,
+      "target_coverage_pct": 95.0,
+      "raw_picp_test": 0.53125,
+      "raw_mae_test": 1.9766842126846313,
+      "variance_s_scale": 3.3571974978372445,
+      "variance_picp_test": 0.9375,
+      "conformal_q": 9.676559418128614,
+      "conformal_picp_test": 1.0
+    },
+    "b3_vwc": {
+      "completed": true,
+      "file": "pipeline_results/regular_model/03_vwc_estimator/b3_calibration_report_vwc.json",
+      "n_cal": 32,
+      "n_test": 32,
+      "target_coverage_pct": 95.0,
+      "raw_picp_test": 0.5625,
+      "raw_mae_test": 0.8771855682134628,
+      "variance_s_scale": 1.373932905395329,
+      "variance_picp_test": 0.84375,
+      "conformal_q": 2.7057651542727448,
+      "conformal_picp_test": 0.84375
+    },
+    "lovo": {
+      "completed": true,
+      "file": "pipeline_results/lovo_evaluation/lovo_summary.json",
+      "stage3_model": "log",
+      "n_folds": 4,
+      "vwc_levels_pct": [
+        4.0,
+        8.0,
+        12.0,
+        16.0
+      ],
+      "vwc_mae_pct": 2.8788523077964783,
+      "vwc_rmse_pct": 3.3767155756714224,
+      "vwc_r2": 0.4298895960509007,
+      "nlpd": 4.0974750553484425,
+      "PICP_50": 0.5,
+      "PICP_80": 0.5,
+      "PICP_90": 0.75,
+      "PICP_95": 0.75,
+      "per_level_table": [
+        {
+          "vwc_true_pct": 4.0,
+          "vwc_pred_mean_pct": 1.8919956684112549,
+          "vwc_pred_std_pct": 0.5513728260993958,
+          "abs_error_pct": 2.108004331588745,
+          "vwc_units": "pct_vwc",
+          "ci_50": [
+            1.5099231004714966,
+            2.17919921875
+          ],
+          "ci_80": [
+            1.2839734554290771,
+            2.584442138671875
+          ],
+          "ci_90": [
+            1.16066575050354,
+            2.8724591732025146
+          ],
+          "ci_95": [
+            1.0802550315856934,
+            3.22225284576416
+          ]
+        },
+        {
+          "vwc_true_pct": 8.0,
+          "vwc_pred_mean_pct": 12.623869895935059,
+          "vwc_pred_std_pct": 4.393280506134033,
+          "abs_error_pct": 4.623869895935059,
+          "vwc_units": "pct_vwc",
+          "ci_50": [
+            9.581174850463867,
+            14.65590763092041
+          ],
+          "ci_80": [
+            8.087878227233887,
+            18.11107635498047
+          ],
+          "ci_90": [
+            7.226253509521484,
+            21.252422332763672
+          ],
+          "ci_95": [
+            6.62290096282959,
+            23.70147132873535
+          ]
+        },
+        {
+          "vwc_true_pct": 12.0,
+          "vwc_pred_mean_pct": 16.43429946899414,
+          "vwc_pred_std_pct": 6.938411235809326,
+          "abs_error_pct": 4.434299468994141,
+          "vwc_units": "pct_vwc",
+          "ci_50": [
+            11.679793357849121,
+            19.336671829223633
+          ],
+          "ci_80": [
+            9.605899810791016,
+            24.9659423828125
+          ],
+          "ci_90": [
+            8.484963417053223,
+            30.17351722717285
+          ],
+          "ci_95": [
+            7.604557991027832,
+            34.27252197265625
+          ]
+        },
+        {
+          "vwc_true_pct": 16.0,
+          "vwc_pred_mean_pct": 15.650764465332031,
+          "vwc_pred_std_pct": 6.198263168334961,
+          "abs_error_pct": 0.34923553466796875,
+          "vwc_units": "pct_vwc",
+          "ci_50": [
+            11.368568420410156,
+            18.33867835998535
+          ],
+          "ci_80": [
+            9.438501358032227,
+            23.35690689086914
+          ],
+          "ci_90": [
+            8.385797500610352,
+            27.92052459716797
+          ],
+          "ci_95": [
+            7.550960063934326,
+            31.457765579223633
+          ]
+        }
+      ]
+    },
     "baseline": {
       "completed": true,
-      "file": "pipeline_results\\regular_model\\01_baseline\\run_summary.json"
+      "file": "pipeline_results/regular_model/01_baseline/run_summary.json"
     },
     "full_regression": {
       "completed": false,
       "error": "Results file not found"
     },
     "regular_vwc": {
-      "completed": false,
-      "error": "Results file not found"
+      "completed": true,
+      "file": "pipeline_results/regular_model/03_vwc_estimator/run_summary_comprehensive.json"
     },
     "regular_test": {
       "completed": true,
-      "file": "pipeline_results\\regular_model\\03_vwc_estimator\\test_evaluation.json"
+      "file": "pipeline_results/regular_model/03_vwc_estimator/test_evaluation.json"
     },
     "differential_dry": {
       "completed": false,

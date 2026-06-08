@@ -58,7 +58,7 @@ def prepare_wet_soil_data():
     raw_df12 = dm.load_measurements(str(_data_root / "05-VWC-12"), False)
     raw_df16 = dm.load_measurements(str(_data_root / "06-VWC-16"), False)
 
-    # Concatenate wet soil datasets — VWC=20% excluded by design
+    # Concatenate wet soil datasets — four calibration levels (VWC=20% excluded: outlier)
     raw_df = pd.concat([raw_df4, raw_df8, raw_df12, raw_df16], ignore_index=True)
 
     # Filter data to only 29 dBm

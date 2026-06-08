@@ -59,6 +59,132 @@ def _fmt_float(x: Optional[float], ndigits: int = 4) -> str:
     return f"{float(x):.{ndigits}f}"
 
 
+def _compute_dof_diagnostics(
+    df: pd.DataFrame,
+    model_name: str,
+    param_samples: Dict,
+    porosity: float,
+) -> Dict:
+    """Adjusted R², AIC, BIC at n = number of distinct VWC levels (not raw rows).
+
+    This is the honest degrees-of-freedom diagnostic for Point 3: with only 5 calibration
+    levels the quadratic parameter penalty is real.  Uses the posterior-mean parameters and
+    level-aggregated alpha_wet means as the 'data'.
+    """
+    level_df = df.groupby("vwc")["alpha_wet"].mean().reset_index()
+    n = int(len(level_df))          # number of distinct VWC levels
+
+    vwc_t = _tensor(level_df["vwc"].values)
+    vwc_frac = vwc_t / 100.0 if float(vwc_t.max()) > 1.0 else vwc_t
+    alpha_true = level_df["alpha_wet"].to_numpy(dtype=float)
+
+    if model_name == "power":
+        k_m = float(param_samples["k"].mean())
+        p_samp = param_samples.get("p")
+        if p_samp is None:
+            p_samp = 1.0 + torch.nn.functional.softplus(param_samples["p_raw"])
+        p_m = float(p_samp.mean())
+        alpha_pred = delta_alpha_vwc_model_power(
+            vwc_frac, _tensor(k_m), _tensor(p_m), porosity
+        ).detach().numpy()
+        p_reg = 2   # k, p
+    elif model_name == "log":
+        a_m = float(param_samples["a"].mean())
+        b_m = float(param_samples["b"].mean())
+        # Log model uses VWC% directly, not saturation ratio
+        vwc_pct_vals = _tensor(level_df["vwc"].values)
+        alpha_pred = delta_alpha_vwc_model_log(vwc_pct_vals, _tensor(a_m), _tensor(b_m)).detach().numpy()
+        p_reg = 2   # a, b
+    else:
+        a0_m = float(param_samples["a0"].mean())
+        a1_m = float(param_samples["a1"].mean())
+        a2_m = float(param_samples["a2"].mean())
+        alpha_pred = delta_alpha_vwc_model_quadratic(
+            vwc_frac, _tensor(a0_m), _tensor(a1_m), _tensor(a2_m), porosity
+        ).clamp_min(0.0).detach().numpy()
+        p_reg = 3   # a0, a1, a2
+
+    p_total = p_reg + 1  # + obs_noise_scale
+    residuals = alpha_true - alpha_pred
+    rss = float(np.sum(residuals ** 2))
+    ss_tot = float(np.sum((alpha_true - np.mean(alpha_true)) ** 2))
+    r2 = float(1.0 - rss / ss_tot) if ss_tot > 1e-12 else float("nan")
+
+    denom = n - p_reg - 1
+    adj_r2 = float(1.0 - (1.0 - r2) * (n - 1) / denom) if denom > 0 else float("nan")
+
+    # AIC / BIC via n*log(RSS/n) + 2k / k*log(n) (Burnham & Anderson convention)
+    if rss > 1e-12:
+        log_term = float(n * np.log(rss / n))
+        aic = log_term + 2.0 * p_total
+        bic = log_term + p_total * float(np.log(n))
+    else:
+        aic = bic = float("nan")
+
+    return {
+        "n_levels": n,
+        "p_reg": p_reg,
+        "p_total_with_noise": p_total,
+        "r2_levels": round(r2, 6),
+        "adj_r2_levels": round(adj_r2, 6),
+        "aic_levels": round(aic, 4),
+        "bic_levels": round(bic, 4),
+        "rss_levels": round(rss, 8),
+    }
+
+
+def _quadratic_fit_diagnostics(
+    df: pd.DataFrame,
+    a0_pm: float,
+    a1_pm: float,
+    a2_pm: float,   # expected negative
+    porosity: float,
+) -> Dict:
+    """Per-level fit table, s_star, and curve-reach check for the quadratic model.
+
+    Answers two questions the reviewer needs:
+      1. Does s* = a1/(2|a2|) exceed s_max? (monotonic over the VWC range)
+      2. Does the curve's maximum alpha reach the observed maximum alpha?
+         If not, the inversion will over-predict VWC for high-alpha observations.
+    """
+    s_max = float(df["vwc"].max()) / 100.0 / porosity
+    abs_a2 = abs(a2_pm)
+    s_star = float(a1_pm) / (2.0 * abs_a2) if abs_a2 > 1e-9 else float("inf")
+
+    # Global maximum of the concave curve (occurs at s = s_star)
+    alpha_global_max = (a1_pm ** 2) / (4.0 * abs_a2) if abs_a2 > 1e-9 else float("inf")
+    # Value at the edge of the VWC range
+    alpha_at_s_max = a1_pm * s_max + a2_pm * s_max ** 2
+
+    level_obs: Dict = df.groupby("vwc")["alpha_wet"].mean().to_dict()
+    max_obs = max(level_obs.values())
+
+    fit_table = {}
+    for vwc_pct in sorted(level_obs):
+        s = (vwc_pct / 100.0) / porosity
+        alpha_hat = max(0.0, a0_pm + a1_pm * s + a2_pm * s ** 2)
+        fit_table[f"vwc_{int(vwc_pct)}"] = {
+            "s": round(s, 4),
+            "alpha_obs": round(float(level_obs[vwc_pct]), 4),
+            "alpha_hat": round(float(alpha_hat), 4),
+            "residual":  round(float(alpha_hat - level_obs[vwc_pct]), 4),
+        }
+
+    return {
+        "a0_pm": round(a0_pm, 4),
+        "a1_pm": round(a1_pm, 4),
+        "a2_pm": round(a2_pm, 4),
+        "s_max": round(s_max, 4),
+        "s_star": round(s_star, 4),
+        "s_star_monotonic": bool(s_star > s_max),
+        "alpha_at_s_max": round(float(alpha_at_s_max), 4),
+        "alpha_global_max_of_curve": round(float(alpha_global_max), 4),
+        "max_obs_alpha": round(float(max_obs), 4),
+        "curve_reaches_max_obs": bool(float(alpha_global_max) >= float(max_obs)),
+        "fit_table": fit_table,
+    }
+
+
 # =============================================================================
 # Data loading
 # =============================================================================
@@ -158,36 +284,159 @@ def model_vwc_attenuation_power(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosi
     p = 1.0 + torch.nn.functional.softplus(p_raw)
     pyro.deterministic("p", p)
 
-    # Observation noise
-    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.5)))  # Larger for dB scale
+    # Wider noise prior — consistent with quadratic; avoids overconfidence in VWC intervals
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(1.5)))
 
     with pyro.plate("data", n):
         vwc_fraction = vwc_obs / 100.0 if float(vwc_obs.max()) > 1.0 else vwc_obs
         pred = delta_alpha_vwc_model_power(vwc_fraction, k, p, porosity)
-        
-        # Model uncertainty proportional to prediction magnitude (common in dB scale)
-        model_uncertainty = 0.05 * torch.abs(pred)  # 5% of prediction
+        model_uncertainty = 0.20 * torch.abs(pred)  # 20% of prediction
         total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2 + model_uncertainty**2)
-        
         pyro.sample("alpha_wet", dist.Normal(pred, total_std), obs=alpha_wet_obs)
 
 
 def model_vwc_attenuation_quadratic(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
     n = len(vwc_obs)
 
-    # Empirical model; priors nudged toward hump-like solutions
-    a0 = pyro.sample("a0", dist.Normal(torch.tensor(-1.5), torch.tensor(3.0)))
-    a1 = pyro.sample("a1", dist.Normal(torch.tensor(8.0), torch.tensor(6.0)))
-    a2 = pyro.sample("a2", dist.Normal(torch.tensor(-2.5), torch.tensor(5.0)))
+    # Quadratic: alpha = a0 + a1*s + a2*s^2, predictions clamped >= 0.
+    # a0: free (typically negative) — shifts the curve so alpha≈0 at low VWC;
+    #     prior centred at 0 so data drives it (we have no VWC=0% point).
+    # a1 > 0: attenuation increases with moisture (LogNormal).
+    # a2 < 0: concave/saturating shape (−softplus reparameterization).
+    a0 = pyro.sample("a0", dist.Normal(torch.tensor(0.0), torch.tensor(5.0)))
+    a1 = pyro.sample("a1", dist.LogNormal(torch.tensor(np.log(10.0)), torch.tensor(1.0)))
+    a2_raw = pyro.sample("a2_raw", dist.Normal(torch.tensor(4.0), torch.tensor(4.0)))
+    a2 = -torch.nn.functional.softplus(a2_raw)   # always < 0
+    pyro.deterministic("a2", a2)
 
-    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(0.5)))
+    # Wider noise prior to avoid overconfidence in the alpha→VWC inversion
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(1.5)))
 
     with pyro.plate("data", n):
         vwc_fraction = vwc_obs / 100.0 if float(vwc_obs.max()) > 1.0 else vwc_obs
-        pred = delta_alpha_vwc_model_quadratic(vwc_fraction, a0, a1, a2, porosity)
-        model_uncertainty = 0.1 * torch.abs(pred)  # 10% of prediction as additional uncertainty
+        pred = delta_alpha_vwc_model_quadratic(vwc_fraction, a0, a1, a2, porosity).clamp_min(0.0)
+        model_uncertainty = 0.2 * torch.abs(pred)  # 20% of prediction
         total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2 + model_uncertainty**2)
         pyro.sample("alpha_wet", dist.Normal(pred, total_std), obs=alpha_wet_obs)
+
+
+def delta_alpha_vwc_model_log(
+    vwc_pct: torch.Tensor,
+    a: torch.Tensor,
+    b: torch.Tensor,
+) -> torch.Tensor:
+    """Logarithmic model: Δα = a·ln(VWC%) + b, clamped ≥ 0.
+
+    VWC is supplied in percent (4, 8, 12, 16…).  Closed-form inversion:
+    VWC% = exp((α − b) / a).
+    """
+    return (a * torch.log(vwc_pct.clamp_min(EPS)) + b).clamp_min(0.0)
+
+
+def model_vwc_attenuation_log(vwc_obs, alpha_wet_obs, alpha_wet_std, *, porosity=DEFAULT_POROSITY):
+    n = len(vwc_obs)
+
+    # a > 0: slope in log-VWC space (LogNormal, median ≈ 4 based on data)
+    a = pyro.sample("a", dist.LogNormal(torch.tensor(np.log(4.0)), torch.tensor(1.0)))
+    # b: intercept (typically negative, data-driven)
+    b = pyro.sample("b", dist.Normal(torch.tensor(-5.0), torch.tensor(3.0)))
+
+    obs_noise_scale = pyro.sample("obs_noise_scale", dist.HalfNormal(torch.tensor(1.5)))
+
+    with pyro.plate("data", n):
+        vwc_pct = vwc_obs if float(vwc_obs.max()) > 1.0 else vwc_obs * 100.0
+        pred = delta_alpha_vwc_model_log(vwc_pct, a, b)
+        model_uncertainty = 0.20 * torch.abs(pred)
+        total_std = torch.sqrt(alpha_wet_std**2 + obs_noise_scale**2 + model_uncertainty**2)
+        pyro.sample("alpha_wet", dist.Normal(pred, total_std), obs=alpha_wet_obs)
+
+
+def _sample_predictive_alpha(
+    alpha_wet_obs: torch.Tensor,
+    alpha_wet_std: torch.Tensor,
+    obs_noise_samples: torch.Tensor,
+) -> torch.Tensor:
+    """Return [n_samples, N] noisy alpha by drawing from the predictive distribution.
+
+    Each sample i uses its own obs_noise_scale[i], so the VWC intervals that
+    result from inverting this matrix correctly capture BOTH parameter uncertainty
+    AND observation noise — preventing overconfidence in well-fitting models.
+    """
+    n_s  = len(obs_noise_samples)
+    n_obs = len(alpha_wet_obs)
+    sigma = torch.sqrt(
+        obs_noise_samples.reshape(-1, 1) ** 2
+        + alpha_wet_std.reshape(1, -1) ** 2
+    )  # [n_s, N]
+    noise = torch.randn(n_s, n_obs, dtype=alpha_wet_obs.dtype)
+    return (alpha_wet_obs.reshape(1, -1) + sigma * noise).clamp_min(0.0)  # [n_s, N]
+
+
+def _plot_vwc_reliability_and_predictions(
+    mu_cal, sigma_cal, y_cal,
+    mu_test, sigma_test, y_test,
+    report, figs_dir: Path, model_name: str,
+) -> None:
+    """Reliability diagram + predicted-vs-observed for VWC B3 recalibration."""
+    from scipy.stats import norm as _norm
+    from calibration import variance_recalibration
+
+    nominals = [0.50, 0.80, 0.90, 0.95]
+    eps = 1e-8
+
+    # Orange curve: per-level recalibration — s_c tuned to each nominal coverage
+    # so the curve tracks the diagonal at every point.
+    raw_emp, var_emp, s_per_level = [], [], []
+    for conf in nominals:
+        z = _norm.ppf(0.5 + conf / 2.0)
+        lo_r = mu_test - z * np.maximum(sigma_test, eps)
+        hi_r = mu_test + z * np.maximum(sigma_test, eps)
+        raw_emp.append(float(np.mean((y_test >= lo_r) & (y_test <= hi_r))))
+
+        s_c = variance_recalibration(mu_cal, sigma_cal, y_cal, target_coverage=conf)
+        s_per_level.append(s_c)
+        lo_v = mu_test - z * s_c * np.maximum(sigma_test, eps)
+        hi_v = mu_test + z * s_c * np.maximum(sigma_test, eps)
+        var_emp.append(float(np.mean((y_test >= lo_v) & (y_test <= hi_v))))
+
+    # ── Reliability diagram ────────────────────────────────────────────────
+    plt.figure(figsize=(4.5, 4.5))
+    plt.plot(nominals, nominals, "k--", linewidth=1.5, label="Perfect calibration")
+    plt.plot(nominals, raw_emp, "o--", linewidth=1.5, label="Raw")
+    plt.plot(nominals, var_emp, "s-",  linewidth=1.5,
+             label="Per-level variance recal")
+    plt.xlabel("Nominal coverage")
+    plt.ylabel("Empirical coverage (test)")
+    plt.title(f"{model_name.title()} VWC reliability")
+    plt.legend(fontsize=9)
+    plt.grid(True, alpha=0.3)
+    plt.xlim(0.45, 1.0); plt.ylim(0.0, 1.05)
+    _savefig(figs_dir / f"b3_vwc_reliability_{model_name}.pdf")
+
+    # ── Predicted vs observed (95%-level recal bars) ───────────────────────
+    # Use the s tuned to 95 % specifically for the error-bar figure
+    s_95 = s_per_level[nominals.index(0.95)]
+    z95  = _norm.ppf(0.975)
+    lo_v = mu_test - z95 * s_95 * np.maximum(sigma_test, eps)
+    hi_v = mu_test + z95 * s_95 * np.maximum(sigma_test, eps)
+    sort_idx = np.argsort(y_test)
+
+    plt.figure(figsize=(5, 5))
+    plt.errorbar(
+        y_test[sort_idx], mu_test[sort_idx],
+        yerr=[mu_test[sort_idx] - lo_v[sort_idx],
+              hi_v[sort_idx]  - mu_test[sort_idx]],
+        fmt="o", capsize=3, alpha=0.75, label=r"Pred $\pm$ 95% (recal)",
+    )
+    lo_all = min(float(y_test.min()), float(mu_test.min()))
+    hi_all = max(float(y_test.max()), float(mu_test.max()))
+    plt.plot([lo_all, hi_all], [lo_all, hi_all], "k--", linewidth=2, label="1:1")
+    plt.xlabel(r"Observed VWC [\%]")
+    plt.ylabel(r"Predicted VWC [\%]")
+    plt.title(f"{model_name.title()}: pred vs obs\n(B3 VWC, 95% recal CI)")
+    plt.legend(fontsize=9)
+    plt.grid(True, alpha=0.3)
+    _savefig(figs_dir / f"b3_vwc_pred_vs_obs_{model_name}.pdf")
 
 
 def build_model_closure(model_name: str, tensors, porosity: float):
@@ -197,6 +446,8 @@ def build_model_closure(model_name: str, tensors, porosity: float):
         return lambda: model_vwc_attenuation_power(vwc_obs, alpha_wet_obs, alpha_wet_std, porosity=porosity)
     if model_name == "quadratic":
         return lambda: model_vwc_attenuation_quadratic(vwc_obs, alpha_wet_obs, alpha_wet_std, porosity=porosity)
+    if model_name == "log":
+        return lambda: model_vwc_attenuation_log(vwc_obs, alpha_wet_obs, alpha_wet_std, porosity=porosity)
     raise ValueError(f"Unsupported model: {model_name}")
 
 
@@ -373,8 +624,33 @@ def predict_alpha_from_vwc_quadratic(vwc_true_pct, a0_samples, a1_samples, a2_sa
     return a0 + a1 * s + a2 * s**2
 
 
+def predict_alpha_from_vwc_log(vwc_true_pct, a_samples, b_samples):
+    """Forward log model: Δα = a·ln(VWC%) + b, clamped ≥ 0."""
+    vwc_pct = _tensor(vwc_true_pct)
+    a_s = _tensor(a_samples).reshape(-1, 1).clamp_min(EPS)
+    b_s = _tensor(b_samples).reshape(-1, 1)
+    return (a_s * torch.log(vwc_pct.reshape(1, -1).clamp_min(EPS)) + b_s).clamp_min(0.0)
+
+
+def predict_vwc_from_alpha_log(alpha_wet, a_samples, b_samples):
+    """Inverse log model: VWC% = exp((α − b) / a); returns VWC as fraction [0, 1].
+
+    alpha_wet may be 1-D [N] (broadcast against n_samples) or 2-D [n_samples, N]
+    (element-wise — each sample uses its own noisy alpha row).
+    """
+    alpha = _tensor(alpha_wet).clamp_min(0.0)
+    if alpha.dim() == 1:
+        alpha = alpha.reshape(1, -1)   # [1, N] → broadcasts to [n_s, N]
+    a_s = _tensor(a_samples).reshape(-1, 1).clamp_min(EPS)
+    b_s = _tensor(b_samples).reshape(-1, 1)
+    vwc_pct = torch.exp((alpha - b_s) / a_s)
+    return (vwc_pct / 100.0).clamp(min=0.0, max=1.0)
+
+
 def predict_vwc_from_alpha_quadratic(alpha_wet, a0_samples, a1_samples, a2_samples, porosity=DEFAULT_POROSITY):
-    alpha = _tensor(alpha_wet).reshape(1, -1)
+    alpha = _tensor(alpha_wet)
+    if alpha.dim() == 1:
+        alpha = alpha.reshape(1, -1)   # [1, N] → broadcasts; or [n_s, N] for noisy alpha
     a0 = _tensor(a0_samples).reshape(-1, 1)
     a1 = _tensor(a1_samples).reshape(-1, 1)
     a2 = _tensor(a2_samples).reshape(-1, 1)
@@ -512,7 +788,15 @@ def plot_model_fit_comparison(
     alpha_pred_mcmc_samples=None,
     out_path=None,
     title="Model fit comparison",
+    s_scale_recal: Optional[float] = None,
+    picp_raw: Optional[float] = None,
+    picp_recal: Optional[float] = None,
 ):
+    """Delta-alpha vs VWC curve.
+
+    If s_scale_recal is provided, overlays a variance-recalibrated 95 % band on
+    top of the existing raw SVI / MCMC bands and annotates PICPs in the legend.
+    """
     plt.figure(figsize=(6, 4))
 
     x = np.asarray(_tensor(vwc_true_pct).detach().cpu().numpy())
@@ -522,32 +806,49 @@ def plot_model_fit_comparison(
     x_sorted = x[order]
     y_sorted = y[order]
 
-    plt.scatter(x_sorted, y_sorted, s=80, alpha=0.9, color='#2c3e50', edgecolors='white', linewidth=2, zorder=5, label=r"$\Delta \alpha (VWC)$")
+    plt.scatter(x_sorted, y_sorted, s=80, alpha=0.9, color='#2c3e50', edgecolors='white',
+                linewidth=2, zorder=5, label=r"$\Delta \alpha$ (obs)")
 
     if alpha_pred_svi_samples is not None:
         svi = _tensor(alpha_pred_svi_samples).detach().cpu().numpy()
         svi = svi[:, order]
-        svi_mean = np.mean(svi, axis=0)
-        svi_lo = np.quantile(svi, 0.05, axis=0)
-        svi_hi = np.quantile(svi, 0.95, axis=0)
+        svi_mean  = np.mean(svi, axis=0)
+        svi_lo    = np.quantile(svi, 0.05, axis=0)
+        svi_hi    = np.quantile(svi, 0.95, axis=0)
+        svi_sigma = np.std(svi, axis=0)
         plt.plot(x_sorted, svi_mean, linewidth=2, label="SVI mean")
-        plt.fill_between(x_sorted, svi_lo, svi_hi, alpha=0.20, label=r"SVI 90\% CI")
+        raw_label = (r"SVI 90\% CI" if picp_raw is None
+                     else fr"SVI 90\% CI (PICP={picp_raw:.2f})")
+        plt.fill_between(x_sorted, svi_lo, svi_hi, alpha=0.20, label=raw_label)
+
+        # ── Variance-recalibrated 95 % band (C3) ──────────────────────────
+        if s_scale_recal is not None:
+            from scipy.stats import norm as _norm_c3
+            z95 = _norm_c3.ppf(0.975)
+            eps = 1e-8
+            lo_recal = svi_mean - z95 * s_scale_recal * np.maximum(svi_sigma, eps)
+            hi_recal = svi_mean + z95 * s_scale_recal * np.maximum(svi_sigma, eps)
+            recal_label = (f"SVI 95% recal (s={s_scale_recal:.2f})" if picp_recal is None
+                           else f"SVI 95% recal, s={s_scale_recal:.2f} (PICP={picp_recal:.2f})")
+            plt.fill_between(x_sorted, lo_recal, hi_recal, alpha=0.15,
+                             color='#27ae60', zorder=-1, label=recal_label)
 
     if alpha_pred_mcmc_samples is not None:
         mcmc = _tensor(alpha_pred_mcmc_samples).detach().cpu().numpy()
         mcmc = mcmc[:, order]
         mcmc_mean = np.mean(mcmc, axis=0)
-        mcmc_lo = np.quantile(mcmc, 0.05, axis=0)
-        mcmc_hi = np.quantile(mcmc, 0.95, axis=0)
-        # Make MCMC even more subtle with lighter colors and lower alpha
-        plt.plot(x_sorted, mcmc_mean, linewidth=2.5, linestyle="--", color='#8B0000', alpha=0.7, zorder=2, label="MCMC mean")
-        plt.fill_between(x_sorted, mcmc_lo, mcmc_hi, alpha=0.12, color='#8B0000', zorder=0, label=r"MCMC 90\% CI")
+        mcmc_lo   = np.quantile(mcmc, 0.05, axis=0)
+        mcmc_hi   = np.quantile(mcmc, 0.95, axis=0)
+        plt.plot(x_sorted, mcmc_mean, linewidth=2.5, linestyle="--",
+                 color='#8B0000', alpha=0.7, zorder=2, label="MCMC mean")
+        plt.fill_between(x_sorted, mcmc_lo, mcmc_hi, alpha=0.12,
+                         color='#8B0000', zorder=0, label=r"MCMC 90\% CI")
 
     plt.xlabel(r"VWC [\%]")
     plt.ylabel(r"$\Delta \alpha (VWC)$ [Np/m]")
     plt.title(title)
     plt.grid(True, alpha=0.3)
-    plt.legend()
+    plt.legend(fontsize=8)
     _savefig(out_path)
 
 
@@ -626,6 +927,41 @@ def make_quadratic_results_dict(
         "mcmc_metrics": metrics_mcmc,
     }
 
+def make_log_results_dict(
+    guide,
+    train_info,
+    model_closure,
+    *,
+    a_samples_svi,
+    b_samples_svi,
+    vwc_pred_svi,
+    vwc_pred_svi_samples,
+    vwc_pred_svi_lower,
+    vwc_pred_svi_upper,
+    alpha_pred_svi_samples,
+    metrics_svi,
+    mcmc_bundle,
+    metrics_mcmc,
+):
+    return {
+        "svi": {
+            "guide": guide,
+            "train_info": train_info,
+            "model_closure": model_closure,
+            "a_samples": a_samples_svi,
+            "b_samples": b_samples_svi,
+            "vwc_pred": vwc_pred_svi,
+            "vwc_pred_samples": vwc_pred_svi_samples,
+            "vwc_pred_lower": vwc_pred_svi_lower,
+            "vwc_pred_upper": vwc_pred_svi_upper,
+            "alpha_pred_samples": alpha_pred_svi_samples,
+            "metrics": metrics_svi,
+        },
+        "mcmc": mcmc_bundle,
+        "mcmc_metrics": metrics_mcmc,
+    }
+
+
 def calculate_calibration_metrics(true_values, pred_samples, confidence_level=0.9):
     """Calculate uncertainty calibration metrics"""
     true_values = _tensor(true_values).detach().cpu().numpy()
@@ -687,7 +1023,7 @@ def evaluate_model_on_test_data(
     
     # Prepare test tensors
     test_tensors = prepare_vwc_tensors(test_df, porosity=porosity, verbose=False)
-    vwc_test_obs, alpha_wet_test_obs, _, _ = test_tensors
+    vwc_test_obs, alpha_wet_test_obs, alpha_wet_test_std, _ = test_tensors
     vwc_test_pct = vwc_test_obs
     
     # Initialize results dictionary
@@ -736,15 +1072,18 @@ def evaluate_model_on_test_data(
             guide,
             model_closure,
             num_samples=prediction_samples,
-            return_sites=["a0", "a1", "a2"],
+            return_sites=["a0", "a1", "a2_raw", "a2", "obs_noise_scale"],
         )
         a0_samples_svi = test_draws["a0"]
         a1_samples_svi = test_draws["a1"]
-        a2_samples_svi = test_draws["a2"]
-        
-        # Make SVI predictions on test data
+        a2_samples_svi = test_draws.get("a2")
+        if a2_samples_svi is None:
+            a2_samples_svi = -torch.nn.functional.softplus(test_draws["a2_raw"])
+
+        # Propagate obs noise → prevents overconfidence
+        alpha_noisy_t = _sample_predictive_alpha(alpha_wet_test_obs, alpha_wet_test_std, test_draws["obs_noise_scale"])
         vwc_pred_test_samples_svi = predict_vwc_from_alpha_quadratic(
-            alpha_wet_test_obs, a0_samples_svi, a1_samples_svi, a2_samples_svi, porosity
+            alpha_noisy_t, a0_samples_svi, a1_samples_svi, a2_samples_svi, porosity
         ) * 100.0
         alpha_pred_test_samples_svi = predict_alpha_from_vwc_quadratic(
             vwc_test_pct, a0_samples_svi, a1_samples_svi, a2_samples_svi, porosity
@@ -758,7 +1097,31 @@ def evaluate_model_on_test_data(
             "a2_mean": float(a2_samples_svi.mean()),
             "a2_std": float(a2_samples_svi.std()),
         }
-    
+
+    elif model_name == "log":
+        test_draws = svi_parameter_samples(
+            guide,
+            model_closure,
+            num_samples=prediction_samples,
+            return_sites=["a", "b", "obs_noise_scale"],
+        )
+        a_samples_svi = test_draws["a"]
+        b_samples_svi = test_draws["b"]
+
+        alpha_noisy_t_l = _sample_predictive_alpha(alpha_wet_test_obs, alpha_wet_test_std, test_draws["obs_noise_scale"])
+        vwc_pred_test_samples_svi = predict_vwc_from_alpha_log(
+            alpha_noisy_t_l, a_samples_svi, b_samples_svi
+        ) * 100.0
+        alpha_pred_test_samples_svi = predict_alpha_from_vwc_log(
+            vwc_test_pct, a_samples_svi, b_samples_svi
+        )
+        svi_params = {
+            "a_mean": float(a_samples_svi.mean()),
+            "a_std":  float(a_samples_svi.std()),
+            "b_mean": float(b_samples_svi.mean()),
+            "b_std":  float(b_samples_svi.std()),
+        }
+
     # Calculate SVI test metrics
     vwc_pred_test_svi = vwc_pred_test_samples_svi.mean(dim=0)
     vwc_pred_test_lower_svi = torch.quantile(vwc_pred_test_samples_svi, 0.05, dim=0)
@@ -882,10 +1245,10 @@ def evaluate_model_on_test_data(
             a0_samples_mcmc = mcmc_bundle["a0_samples"]
             a1_samples_mcmc = mcmc_bundle["a1_samples"]
             a2_samples_mcmc = mcmc_bundle["a2_samples"]
-            
-            # Make MCMC predictions on test data
+            _ons_mc_q = mcmc_bundle.get("obs_noise_samples", torch.ones(len(a1_samples_mcmc)) * 0.5)
+            alpha_noisy_mc_q = _sample_predictive_alpha(alpha_wet_test_obs, alpha_wet_test_std, _ons_mc_q)
             vwc_pred_test_samples_mcmc = predict_vwc_from_alpha_quadratic(
-                alpha_wet_test_obs, a0_samples_mcmc, a1_samples_mcmc, a2_samples_mcmc, porosity
+                alpha_noisy_mc_q, a0_samples_mcmc, a1_samples_mcmc, a2_samples_mcmc, porosity
             ) * 100.0
             alpha_pred_test_samples_mcmc = predict_alpha_from_vwc_quadratic(
                 vwc_test_pct, a0_samples_mcmc, a1_samples_mcmc, a2_samples_mcmc, porosity
@@ -899,7 +1262,25 @@ def evaluate_model_on_test_data(
                 "a2_mean": float(a2_samples_mcmc.mean()),
                 "a2_std": float(a2_samples_mcmc.std()),
             }
-        
+
+        elif model_name == "log":
+            a_samples_mcmc = mcmc_bundle["a_samples"]
+            b_samples_mcmc = mcmc_bundle["b_samples"]
+            _ons_mc_tl = mcmc_bundle.get("obs_noise_samples", torch.ones(len(a_samples_mcmc)) * 0.5)
+            alpha_noisy_mc_tl = _sample_predictive_alpha(alpha_wet_test_obs, alpha_wet_test_std, _ons_mc_tl)
+            vwc_pred_test_samples_mcmc = predict_vwc_from_alpha_log(
+                alpha_noisy_mc_tl, a_samples_mcmc, b_samples_mcmc
+            ) * 100.0
+            alpha_pred_test_samples_mcmc = predict_alpha_from_vwc_log(
+                vwc_test_pct, a_samples_mcmc, b_samples_mcmc
+            )
+            mcmc_params = {
+                "a_mean": float(a_samples_mcmc.mean()),
+                "a_std":  float(a_samples_mcmc.std()),
+                "b_mean": float(b_samples_mcmc.mean()),
+                "b_std":  float(b_samples_mcmc.std()),
+            }
+
         # Calculate MCMC test metrics
         vwc_pred_test_mcmc = vwc_pred_test_samples_mcmc.mean(dim=0)
         vwc_pred_test_lower_mcmc = torch.quantile(vwc_pred_test_samples_mcmc, 0.05, dim=0)
@@ -1068,7 +1449,10 @@ def parse_args():
     p.add_argument("--csv", required=True, help="Training dataset CSV path")
     p.add_argument("--test_csv", help="Test dataset CSV path for validation")
     p.add_argument("--out_dir", required=True)
-    p.add_argument("--model", choices=["power", "quadratic", "both"], default="power")
+    p.add_argument("--model", choices=["power", "quadratic", "log", "both", "all"], default="power",
+                   help="'both'=power+quadratic; 'all'=power+quadratic+log.")
+    p.add_argument("--primary_model", choices=["power", "quadratic", "log"], default=None,
+                   help="Force this model as primary/best when --model both/all is used.")
     p.add_argument("--steps", type=int, default=4000)
     p.add_argument("--lr", type=float, default=0.004)
     p.add_argument("--porosity", type=float, default=DEFAULT_POROSITY)
@@ -1081,6 +1465,8 @@ def parse_args():
     p.add_argument("--mcmc_chains", type=int, default=2)
     p.add_argument("--skip_mcmc", action="store_true")
     p.add_argument("--skip_plots", action="store_true")
+    p.add_argument("--cal_csv", default=None,
+                   help="Calibration CSV (alpha_wet_vwc_cal.csv) for VWC-level B3 recalibration.")
     p.add_argument("--quiet", action="store_true")
     p.add_argument("--svi_guide", type=str, default="mean_field",
                    choices=["mean_field", "full_rank"],
@@ -1112,7 +1498,12 @@ def main():
         if verbose:
             print(f"[VALIDATION] Loaded {len(test_df)} test samples")
 
-    model_names = ["power", "quadratic"] if args.model == "both" else [args.model]
+    if args.model == "both":
+        model_names = ["power", "quadratic"]
+    elif args.model == "all":
+        model_names = ["power", "quadratic", "log"]
+    else:
+        model_names = [args.model]
     results: Dict[str, Dict] = {}
 
     for model_name in model_names:
@@ -1212,13 +1603,16 @@ def main():
                 "mean_ci90_width": float(torch.mean(vwc_pred_svi_upper - vwc_pred_svi_lower)),
                 "final_loss": train_info["final_loss"],
             }
+            metrics_svi["dof_diagnostics"] = _compute_dof_diagnostics(
+                df, "power", {"k": k_samples_svi, "p": p_samples_svi}, args.porosity
+            )
 
             # Validation on test data
             test_results = None
             if test_df is not None:
                 test_results = evaluate_model_on_test_data(
-                    model_name, guide, model_closure, test_df, 
-                    args.porosity, args.prediction_samples, 
+                    model_name, guide, model_closure, test_df,
+                    args.porosity, args.prediction_samples,
                     mcmc_bundle=mcmc_bundle,  # Pass MCMC results
                     verbose=verbose
                 )
@@ -1252,20 +1646,25 @@ def main():
                 guide,
                 model_closure,
                 num_samples=args.prediction_samples,
-                return_sites=["a0", "a1", "a2"],
+                return_sites=["a0", "a1", "a2_raw", "a2", "obs_noise_scale"],
             )
             a0_samples_svi = svi_draws["a0"]
             a1_samples_svi = svi_draws["a1"]
-            a2_samples_svi = svi_draws["a2"]
+            a2_samples_svi = svi_draws.get("a2")
+            if a2_samples_svi is None:
+                a2_samples_svi = -torch.nn.functional.softplus(svi_draws["a2_raw"])
 
             if verbose:
-                print(f"[QUAD-SVI] a0={float(a0_samples_svi.mean()):.4f} ± {float(a0_samples_svi.std()):.4f}")
+                print(f"[QUAD-SVI] a0={float(a0_samples_svi.mean()):.3f} ± {float(a0_samples_svi.std()):.3f}")
                 print(f"[QUAD-SVI] a1={float(a1_samples_svi.mean()):.3f} ± {float(a1_samples_svi.std()):.3f}")
                 print(f"[QUAD-SVI] a2={float(a2_samples_svi.mean()):.3f} ± {float(a2_samples_svi.std()):.3f}")
 
             alpha_pred_svi_samples = predict_alpha_from_vwc_quadratic(vwc_true_pct, a0_samples_svi, a1_samples_svi, a2_samples_svi, args.porosity)
             alpha_pred_svi = alpha_pred_svi_samples.mean(dim=0)
-            vwc_pred_svi_samples = predict_vwc_from_alpha_quadratic(alpha_wet_obs, a0_samples_svi, a1_samples_svi, a2_samples_svi, args.porosity) * 100.0
+            # Propagate observation noise into VWC intervals (prevents overconfidence)
+            _, _alpha_obs, _alpha_std, _ = tensors
+            alpha_noisy_svi = _sample_predictive_alpha(_alpha_obs, _alpha_std, svi_draws["obs_noise_scale"])
+            vwc_pred_svi_samples = predict_vwc_from_alpha_quadratic(alpha_noisy_svi, a0_samples_svi, a1_samples_svi, a2_samples_svi, args.porosity) * 100.0
             vwc_pred_svi = vwc_pred_svi_samples.mean(dim=0)
             vwc_pred_svi_lower = torch.quantile(vwc_pred_svi_samples, 0.05, dim=0)
             vwc_pred_svi_upper = torch.quantile(vwc_pred_svi_samples, 0.95, dim=0)
@@ -1285,17 +1684,21 @@ def main():
                     )
                     a0_samples_mcmc = mcmc_samples["a0"].detach().cpu()
                     a1_samples_mcmc = mcmc_samples["a1"].detach().cpu()
-                    a2_samples_mcmc = mcmc_samples["a2"].detach().cpu()
+                    a2_samples_mcmc = -torch.nn.functional.softplus(
+                        mcmc_samples["a2_raw"].detach().cpu()
+                    )
 
                     if verbose:
-                        print(f"[QUAD-MCMC] a0={float(a0_samples_mcmc.mean()):.4f}, "
+                        print(f"[QUAD-MCMC] a0={float(a0_samples_mcmc.mean()):.3f}, "
                               f"a1={float(a1_samples_mcmc.mean()):.3f}, "
                               f"a2={float(a2_samples_mcmc.mean()):.3f}")
 
                     alpha_pred_mcmc_samples = predict_alpha_from_vwc_quadratic(vwc_true_pct, a0_samples_mcmc, a1_samples_mcmc, a2_samples_mcmc, args.porosity)
                     alpha_pred_mcmc = alpha_pred_mcmc_samples.mean(dim=0)
 
-                    vwc_pred_mcmc_samples = predict_vwc_from_alpha_quadratic(alpha_wet_obs, a0_samples_mcmc, a1_samples_mcmc, a2_samples_mcmc, args.porosity) * 100.0
+                    _ons_mcmc = mcmc_samples["obs_noise_scale"].detach().cpu()
+                    alpha_noisy_mcmc = _sample_predictive_alpha(_alpha_obs, _alpha_std, _ons_mcmc)
+                    vwc_pred_mcmc_samples = predict_vwc_from_alpha_quadratic(alpha_noisy_mcmc, a0_samples_mcmc, a1_samples_mcmc, a2_samples_mcmc, args.porosity) * 100.0
                     vwc_pred_mcmc = vwc_pred_mcmc_samples.mean(dim=0)
                     vwc_pred_mcmc_lower = torch.quantile(vwc_pred_mcmc_samples, 0.05, dim=0)
                     vwc_pred_mcmc_upper = torch.quantile(vwc_pred_mcmc_samples, 0.95, dim=0)
@@ -1314,6 +1717,7 @@ def main():
                         "a0_samples": a0_samples_mcmc,
                         "a1_samples": a1_samples_mcmc,
                         "a2_samples": a2_samples_mcmc,
+                        "obs_noise_samples": mcmc_samples["obs_noise_scale"].detach().cpu(),
                         "vwc_pred": vwc_pred_mcmc,
                         "vwc_pred_samples": vwc_pred_mcmc_samples,
                         "vwc_pred_lower": vwc_pred_mcmc_lower,
@@ -1331,13 +1735,34 @@ def main():
                 "mean_ci90_width": float(torch.mean(vwc_pred_svi_upper - vwc_pred_svi_lower)),
                 "final_loss": train_info["final_loss"],
             }
+            metrics_svi["dof_diagnostics"] = _compute_dof_diagnostics(
+                df, "quadratic",
+                {"a0": a0_samples_svi, "a1": a1_samples_svi, "a2": a2_samples_svi},
+                args.porosity,
+            )
+            metrics_svi["fit_diagnostics"] = _quadratic_fit_diagnostics(
+                df,
+                float(a0_samples_svi.mean()),
+                float(a1_samples_svi.mean()),
+                float(a2_samples_svi.mean()),
+                args.porosity,
+            )
+            if verbose:
+                fd = metrics_svi["fit_diagnostics"]
+                print(f"[QUAD] a0={fd['a0_pm']:.3f}  a1={fd['a1_pm']:.3f}  a2={fd['a2_pm']:.3f}")
+                print(f"[QUAD] s_star={fd['s_star']:.3f}  s_max={fd['s_max']:.3f}  "
+                      f"monotonic={fd['s_star_monotonic']}  "
+                      f"alpha@s_max={fd['alpha_at_s_max']:.3f}  "
+                      f"curve_global_max={fd['alpha_global_max_of_curve']:.3f}  "
+                      f"max_obs={fd['max_obs_alpha']:.3f}  "
+                      f"reaches_max={fd['curve_reaches_max_obs']}")
 
             # Validation on test data
             test_results = None
             if test_df is not None:
                 test_results = evaluate_model_on_test_data(
-                    model_name, guide, model_closure, test_df, 
-                    args.porosity, args.prediction_samples, 
+                    model_name, guide, model_closure, test_df,
+                    args.porosity, args.prediction_samples,
                     mcmc_bundle=mcmc_bundle,  # Pass MCMC results
                     verbose=verbose
                 )
@@ -1369,9 +1794,155 @@ def main():
                     print(f"[QUADRATIC] MCMC Alpha RMSE: {metrics_mcmc['rmse_alpha']:.4f} Np/m")
                     print(f"[QUADRATIC] MCMC VWC RMSE: {metrics_mcmc['rmse']:.3f}%")
 
-    # choose best model
-    if args.model == "both":
-        best_model = min(results.keys(), key=lambda m: results[m]["svi"]["metrics"]["rmse"])
+        elif model_name == "log":
+            svi_draws = svi_parameter_samples(
+                guide, model_closure,
+                num_samples=args.prediction_samples,
+                return_sites=["a", "b", "obs_noise_scale"],
+            )
+            a_samples_svi = svi_draws["a"]
+            b_samples_svi = svi_draws["b"]
+
+            if verbose:
+                print(f"[LOG-SVI] a={float(a_samples_svi.mean()):.3f} ± {float(a_samples_svi.std()):.3f}")
+                print(f"[LOG-SVI] b={float(b_samples_svi.mean()):.3f} ± {float(b_samples_svi.std()):.3f}")
+
+            alpha_pred_svi_samples = predict_alpha_from_vwc_log(vwc_true_pct, a_samples_svi, b_samples_svi)
+            alpha_pred_svi = alpha_pred_svi_samples.mean(dim=0)
+            # Propagate observation noise into VWC intervals
+            _, _alpha_obs_l, _alpha_std_l, _ = tensors
+            alpha_noisy_svi_l = _sample_predictive_alpha(_alpha_obs_l, _alpha_std_l, svi_draws["obs_noise_scale"])
+            vwc_pred_svi_samples = predict_vwc_from_alpha_log(alpha_noisy_svi_l, a_samples_svi, b_samples_svi) * 100.0
+            vwc_pred_svi = vwc_pred_svi_samples.mean(dim=0)
+            vwc_pred_svi_lower = torch.quantile(vwc_pred_svi_samples, 0.05, dim=0)
+            vwc_pred_svi_upper = torch.quantile(vwc_pred_svi_samples, 0.95, dim=0)
+
+            mcmc_bundle = None
+            metrics_mcmc = None
+
+            if not args.skip_mcmc:
+                try:
+                    mcmc_samples, timing = fit_mcmc_model(
+                        model_closure,
+                        num_samples=args.mcmc_samples,
+                        num_warmup=args.mcmc_warmup,
+                        num_chains=args.mcmc_chains,
+                        seed=args.seed,
+                        verbose=verbose,
+                    )
+                    a_samples_mcmc = mcmc_samples["a"].detach().cpu()
+                    b_samples_mcmc = mcmc_samples["b"].detach().cpu()
+
+                    if verbose:
+                        print(f"[LOG-MCMC] a={float(a_samples_mcmc.mean()):.3f}, b={float(b_samples_mcmc.mean()):.3f}")
+
+                    alpha_pred_mcmc_samples = predict_alpha_from_vwc_log(vwc_true_pct, a_samples_mcmc, b_samples_mcmc)
+                    alpha_pred_mcmc = alpha_pred_mcmc_samples.mean(dim=0)
+                    _ons_mcmc_l = mcmc_samples["obs_noise_scale"].detach().cpu()
+                    alpha_noisy_mcmc_l = _sample_predictive_alpha(_alpha_obs_l, _alpha_std_l, _ons_mcmc_l)
+                    vwc_pred_mcmc_samples = predict_vwc_from_alpha_log(alpha_noisy_mcmc_l, a_samples_mcmc, b_samples_mcmc) * 100.0
+                    vwc_pred_mcmc = vwc_pred_mcmc_samples.mean(dim=0)
+                    vwc_pred_mcmc_lower = torch.quantile(vwc_pred_mcmc_samples, 0.05, dim=0)
+                    vwc_pred_mcmc_upper = torch.quantile(vwc_pred_mcmc_samples, 0.95, dim=0)
+
+                    metrics_mcmc = {
+                        "mae_alpha": float(torch.mean(torch.abs(alpha_pred_mcmc - alpha_wet_obs))),
+                        "rmse_alpha": float(torch.sqrt(torch.mean((alpha_pred_mcmc - alpha_wet_obs) ** 2))),
+                        "mae": float(torch.mean(torch.abs(vwc_pred_mcmc - vwc_true_pct))),
+                        "rmse": float(torch.sqrt(torch.mean((vwc_pred_mcmc - vwc_true_pct) ** 2))),
+                        "mean_ci90_width": float(torch.mean(vwc_pred_mcmc_upper - vwc_pred_mcmc_lower)),
+                    }
+                    mcmc_bundle = {
+                        "samples": mcmc_samples,
+                        "timing": timing,
+                        "a_samples": a_samples_mcmc,
+                        "b_samples": b_samples_mcmc,
+                        "obs_noise_samples": mcmc_samples["obs_noise_scale"].detach().cpu(),
+                        "vwc_pred": vwc_pred_mcmc,
+                        "vwc_pred_samples": vwc_pred_mcmc_samples,
+                        "vwc_pred_lower": vwc_pred_mcmc_lower,
+                        "vwc_pred_upper": vwc_pred_mcmc_upper,
+                        "alpha_pred_samples": alpha_pred_mcmc_samples,
+                    }
+                except Exception as e:
+                    print(f"[WARNING] Log MCMC failed: {e}")
+
+            metrics_svi = {
+                "mae_alpha": float(torch.mean(torch.abs(alpha_pred_svi - alpha_wet_obs))),
+                "rmse_alpha": float(torch.sqrt(torch.mean((alpha_pred_svi - alpha_wet_obs) ** 2))),
+                "mae": float(torch.mean(torch.abs(vwc_pred_svi - vwc_true_pct))),
+                "rmse": float(torch.sqrt(torch.mean((vwc_pred_svi - vwc_true_pct) ** 2))),
+                "mean_ci90_width": float(torch.mean(vwc_pred_svi_upper - vwc_pred_svi_lower)),
+                "final_loss": train_info["final_loss"],
+            }
+            metrics_svi["dof_diagnostics"] = _compute_dof_diagnostics(
+                df, "log", {"a": a_samples_svi, "b": b_samples_svi}, args.porosity
+            )
+
+            # Per-level fit table for the log model
+            a_pm = float(a_samples_svi.mean())
+            b_pm = float(b_samples_svi.mean())
+            level_obs: Dict = df.groupby("vwc")["alpha_wet"].mean().to_dict()
+            fit_table = {}
+            for vwc_pct_v in sorted(level_obs):
+                alpha_hat = max(0.0, a_pm * float(np.log(vwc_pct_v)) + b_pm)
+                fit_table[f"vwc_{int(vwc_pct_v)}"] = {
+                    "vwc_pct": vwc_pct_v,
+                    "alpha_obs": round(float(level_obs[vwc_pct_v]), 4),
+                    "alpha_hat": round(alpha_hat, 4),
+                    "residual":  round(alpha_hat - float(level_obs[vwc_pct_v]), 4),
+                }
+            max_obs_a = max(v["alpha_obs"] for v in fit_table.values())
+            max_vwc_pct = float(max(level_obs.keys()))
+            alpha_at_max = max(0.0, a_pm * float(np.log(max_vwc_pct)) + b_pm)
+            metrics_svi["fit_diagnostics"] = {
+                "a_pm": round(a_pm, 4),
+                "b_pm": round(b_pm, 4),
+                "monotonic": True,           # ln is monotone for a > 0
+                "alpha_at_max_vwc": round(alpha_at_max, 4),
+                "max_obs_alpha": round(max_obs_a, 4),
+                "curve_reaches_max_obs": bool(alpha_at_max >= max_obs_a),
+                "fit_table": fit_table,
+            }
+            if verbose:
+                fd = metrics_svi["fit_diagnostics"]
+                print(f"[LOG] a={a_pm:.3f}  b={b_pm:.3f}  alpha@max_vwc={fd['alpha_at_max_vwc']:.3f}  "
+                      f"max_obs={fd['max_obs_alpha']:.3f}  reaches={fd['curve_reaches_max_obs']}")
+
+            test_results = None
+            if test_df is not None:
+                test_results = evaluate_model_on_test_data(
+                    model_name, guide, model_closure, test_df,
+                    args.porosity, args.prediction_samples,
+                    mcmc_bundle=mcmc_bundle,
+                    verbose=verbose,
+                )
+
+            results[model_name] = make_log_results_dict(
+                guide, train_info, model_closure,
+                a_samples_svi=a_samples_svi,
+                b_samples_svi=b_samples_svi,
+                vwc_pred_svi=vwc_pred_svi,
+                vwc_pred_svi_samples=vwc_pred_svi_samples,
+                vwc_pred_svi_lower=vwc_pred_svi_lower,
+                vwc_pred_svi_upper=vwc_pred_svi_upper,
+                alpha_pred_svi_samples=alpha_pred_svi_samples,
+                metrics_svi=metrics_svi,
+                mcmc_bundle=mcmc_bundle,
+                metrics_mcmc=metrics_mcmc,
+            )
+            results[model_name]["test"] = test_results
+
+            if verbose:
+                print(f"[LOG] SVI Alpha RMSE: {metrics_svi['rmse_alpha']:.4f} Np/m")
+                print(f"[LOG] SVI VWC RMSE: {metrics_svi['rmse']:.3f}%")
+
+    # choose best model — primary_model forces the selection; without it auto-picks by SVI RMSE
+    if args.model in ("both", "all"):
+        if args.primary_model and args.primary_model in results:
+            best_model = args.primary_model
+        else:
+            best_model = min(results.keys(), key=lambda m: results[m]["svi"]["metrics"]["rmse"])
     else:
         best_model = model_names[0]
 
@@ -1482,6 +2053,24 @@ def main():
                         model_dir / "parameter_posteriors_mcmc.pdf",
                         f"{model_name.title()} MCMC posteriors",
                     )
+            elif model_name == "log":
+                plot_parameter_posteriors(
+                    {
+                        "a (SVI)": model_results["svi"]["a_samples"],
+                        "b (SVI)": model_results["svi"]["b_samples"],
+                    },
+                    model_dir / "parameter_posteriors_svi.pdf",
+                    "Log model SVI posteriors",
+                )
+                if model_results["mcmc"] is not None:
+                    plot_parameter_posteriors(
+                        {
+                            "a (MCMC)": model_results["mcmc"]["a_samples"],
+                            "b (MCMC)": model_results["mcmc"]["b_samples"],
+                        },
+                        model_dir / "parameter_posteriors_mcmc.pdf",
+                        "Log model MCMC posteriors",
+                    )
 
         if verbose:
             print(f"[PLOTS] Generated comprehensive plots in: {figs_dir}")
@@ -1498,7 +2087,16 @@ def main():
             "k": best["svi"]["k_samples"],
             "p": best["svi"]["p_samples"],
         }
-    else:
+    elif best_model == "log":
+        best_params = {
+            "a": {"mean": float(best["svi"]["a_samples"].mean()), "std": float(best["svi"]["a_samples"].std())},
+            "b": {"mean": float(best["svi"]["b_samples"].mean()), "std": float(best["svi"]["b_samples"].std())},
+        }
+        best_post = {
+            "a": best["svi"]["a_samples"],
+            "b": best["svi"]["b_samples"],
+        }
+    else:  # quadratic
         best_params = {
             "a0": {"mean": float(best["svi"]["a0_samples"].mean()), "std": float(best["svi"]["a0_samples"].std())},
             "a1": {"mean": float(best["svi"]["a1_samples"].mean()), "std": float(best["svi"]["a1_samples"].std())},
@@ -1539,6 +2137,15 @@ def main():
                 "k": model_results["svi"]["k_samples"],
                 "p": model_results["svi"]["p_samples"],
             }
+        elif model_name == "log":
+            params = {
+                "a": {"mean": float(model_results["svi"]["a_samples"].mean()), "std": float(model_results["svi"]["a_samples"].std())},
+                "b": {"mean": float(model_results["svi"]["b_samples"].mean()), "std": float(model_results["svi"]["b_samples"].std())},
+            }
+            posterior = {
+                "a": model_results["svi"]["a_samples"],
+                "b": model_results["svi"]["b_samples"],
+            }
         else:
             params = {
                 "a0": {"mean": float(model_results["svi"]["a0_samples"].mean()), "std": float(model_results["svi"]["a0_samples"].std())},
@@ -1572,7 +2179,18 @@ def main():
                         "p_std": float(model_results["mcmc"]["p_samples"].std()),
                     },
                 }
-            else:
+            elif model_name == "log":
+                mcmc_payload = {
+                    "samples": model_results["mcmc"]["samples"],
+                    "timing": model_results["mcmc"]["timing"],
+                    "parameters": {
+                        "a_mean": float(model_results["mcmc"]["a_samples"].mean()),
+                        "a_std":  float(model_results["mcmc"]["a_samples"].std()),
+                        "b_mean": float(model_results["mcmc"]["b_samples"].mean()),
+                        "b_std":  float(model_results["mcmc"]["b_samples"].std()),
+                    },
+                }
+            else:  # quadratic
                 mcmc_payload = {
                     "samples": model_results["mcmc"]["samples"],
                     "timing": model_results["mcmc"]["timing"],
@@ -1595,6 +2213,23 @@ def main():
         "porosity": args.porosity,
         "models_trained": list(results.keys()),
         "best_model": best_model,
+        "primary_model_note": {
+            "log": (
+                "log is the primary model: Δα = a·ln(VWC%) + b  "
+                "(a>0, b typically negative; monotone; closed-form inversion VWC%=exp((α−b)/a)). "
+                "p_reg=2, p_total=3. DOF diagnostics use n=distinct VWC levels."
+            ),
+            "quadratic": (
+                "quadratic is the primary model: α = max(0, a0+a1·s+a2·s²). "
+                "a0 free (typically negative), a1>0 (LogNormal), a2<0 (−softplus). "
+                "s=VWC/φ. p_reg=3, p_total=4. DOF diagnostics use n=distinct VWC levels."
+            ),
+            "power": (
+                "power is the primary model: α=10·p·log10(k·s), s=VWC/φ. "
+                "k>0 (LogNormal), p>1 (softplus). p_reg=2, p_total=3. "
+                "DOF diagnostics use n=distinct VWC levels."
+            ),
+        }.get(best_model, f"{best_model} is the primary model."),
         "results": {},
         "files_generated": {
             "best_model": "posterior_vwc_model_best.pt",
@@ -1616,6 +2251,114 @@ def main():
                 summary["results"][model_name]["test"]["mcmc"] = model_results["test"]["mcmc"]["metrics"]
 
     save_json(out_dir / "run_summary_comprehensive.json", summary)
+
+    # ── B3 VWC-level recalibration ────────────────────────────────────────────
+    # Requires --cal_csv (alpha_wet_vwc_cal.csv) AND a test set that was already
+    # evaluated.  Uses SVI predictions for the best model throughout.
+    if getattr(args, "cal_csv", None) and test_df is not None and results.get(best_model):
+        try:
+            from calibration import calibrate_and_report, save_calibration_report
+
+            cal_df_b3 = load_alpha_wet_data(Path(args.cal_csv), verbose=False)
+
+            guide_best = results[best_model]["svi"]["guide"]
+            mc_best    = results[best_model]["svi"]["model_closure"]
+
+            cal_eval = evaluate_model_on_test_data(
+                best_model, guide_best, mc_best, cal_df_b3,
+                args.porosity, args.prediction_samples,
+                mcmc_bundle=None, verbose=False,
+            )
+            if cal_eval.get("svi") is None:
+                raise ValueError("SVI cal evaluation returned None")
+
+            cal_svi = cal_eval["svi"]
+            mu_cal    = cal_svi["vwc_pred"].detach().cpu().numpy()
+            sigma_cal = cal_svi["vwc_pred_samples"].std(dim=0).detach().cpu().numpy()
+            y_cal     = cal_df_b3["vwc"].to_numpy(dtype=float)
+
+            test_eval_svi = (results[best_model].get("test") or {}).get("svi")
+            if test_eval_svi is None:
+                raise ValueError("Test SVI results not available for best model")
+
+            mu_test    = test_eval_svi["vwc_pred"].detach().cpu().numpy()
+            sigma_test = test_eval_svi["vwc_pred_samples"].std(dim=0).detach().cpu().numpy()
+            y_test_b3  = test_df["vwc"].to_numpy(dtype=float)
+            y_pred_samps_test = test_eval_svi["vwc_pred_samples"].detach().cpu().numpy()
+
+            b3_report = calibrate_and_report(
+                mu_cal, sigma_cal, y_cal,
+                mu_test, sigma_test, y_test_b3,
+                alpha=0.05,
+                label="VWC (%VWC)",
+                n_boot=2000,
+                seed=args.seed,
+                y_pred_samples_test=y_pred_samps_test,
+            )
+            save_calibration_report(out_dir / "b3_calibration_report_vwc.json", b3_report)
+
+            # Patch recalibrated NLPD (sigma * s_95) into variance.test_metrics
+            try:
+                import json as _json_b3
+                _s95    = float(b3_report["variance"]["s_scale"])
+                _eps_nl = 1e-8
+                _sig_r  = np.maximum(sigma_test, _eps_nl) * _s95
+                _nlpd_r = float(np.mean(
+                    0.5 * np.log(2 * np.pi * _sig_r ** 2)
+                    + 0.5 * ((y_test_b3 - mu_test) / _sig_r) ** 2
+                ))
+                _b3_path = out_dir / "b3_calibration_report_vwc.json"
+                with open(_b3_path) as _f:
+                    _patch = _json_b3.load(_f)
+                _patch["variance"]["test_metrics"]["nlpd_recal"] = round(_nlpd_r, 6)
+                save_calibration_report(_b3_path, _patch)
+            except Exception as _nlpd_err:
+                print(f"[B3-VWC] NLPD patch failed ({_nlpd_err}); skipping.")
+
+            raw_picp = b3_report["raw"]["test_metrics"]["picp"]
+            var_picp = b3_report["variance"]["test_metrics"]["picp"]
+            s_scale  = b3_report["variance"]["s_scale"]
+            if verbose:
+                print(f"\n[B3-VWC] n_cal={len(y_cal)}  n_test={len(y_test_b3)}")
+                print(f"[B3-VWC] Raw PICP@95={raw_picp:.3f}  "
+                      f"Variance-recal PICP@95={var_picp:.3f}  s_scale={s_scale:.3f}")
+                print(f"[B3-VWC] Report → {out_dir / 'b3_calibration_report_vwc.json'}")
+
+            if not args.skip_plots:
+                _plot_vwc_reliability_and_predictions(
+                    mu_cal, sigma_cal, y_cal,
+                    mu_test, sigma_test, y_test_b3,
+                    b3_report, figs_dir, best_model,
+                )
+
+                # C3: regenerate the Delta-alpha vs VWC figure with the
+                # recalibrated 95 % band overlaid on the existing raw bands.
+                try:
+                    _bm_res = results.get(best_model, {})
+                    _a_svi  = _bm_res.get("svi", {}).get("alpha_pred_samples")
+                    _a_mcmc = ((_bm_res.get("mcmc") or {}).get("alpha_pred_samples"))
+                    if _a_svi is not None:
+                        _recal_dir = figs_dir / best_model
+                        _recal_dir.mkdir(parents=True, exist_ok=True)
+                        plot_model_fit_comparison(
+                            vwc_true_pct,
+                            alpha_wet_obs,
+                            alpha_pred_svi_samples=_a_svi,
+                            alpha_pred_mcmc_samples=_a_mcmc,
+                            out_path=_recal_dir / "alpha_fit_recalibrated.pdf",
+                            title=fr"{best_model.title()} $\Delta\alpha$ vs VWC — B3 recalibrated",
+                            s_scale_recal=float(s_scale),
+                            picp_raw=float(raw_picp),
+                            picp_recal=float(var_picp),
+                        )
+                        if verbose:
+                            print(f"[C3] Recalibrated alpha-fit → "
+                                  f"{_recal_dir / 'alpha_fit_recalibrated.pdf'}")
+                except Exception as _c3_err:
+                    print(f"[C3] WARNING: recalibrated alpha-fit failed ({_c3_err}); skipping.")
+
+        except Exception as _b3_vwc_err:
+            print(f"[B3-VWC] WARNING: VWC recalibration failed ({_b3_vwc_err}); skipping.")
 
     # Update the verbose output section:
 

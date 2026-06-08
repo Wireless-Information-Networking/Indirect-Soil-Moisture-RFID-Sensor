@@ -1,0 +1,102 @@
+{
+  "headline": {
+    "label": "Stage-1 dry RSSI (dBm)",
+    "alpha": 0.05,
+    "target_coverage_pct": 95.0,
+    "n_cal": 16,
+    "n_test": 16,
+    "conformal_defined": false
+  },
+  "raw": {
+    "test_metrics": {
+      "N": 16,
+      "mae": 0.7703704833984375,
+      "rmse": 0.898383216897045,
+      "r2": 0.8090561908460328,
+      "picp": 0.625,
+      "mean_interval_width": 2.057725757466536,
+      "mae_ci95": [
+        0.5587515771389008,
+        1.0023671627044672
+      ],
+      "rmse_ci95": [
+        0.6496315288654443,
+        1.1382889837561965
+      ],
+      "r2_ci95": [
+        0.6693223953187661,
+        0.8797778958090353
+      ],
+      "picp_ci95": [
+        0.375,
+        0.875
+      ],
+      "bootstrap_n_resamples": 2000,
+      "bootstrap_seed": 42
+    },
+    "nlpd_from_posterior_samples": "not_available"
+  },
+  "variance": {
+    "s_scale": 1.8897065113067628,
+    "cal_picp": 0.6875,
+    "cal_picp_recal": 1.0,
+    "test_metrics": {
+      "N": 16,
+      "mae": 0.7703704833984375,
+      "rmse": 0.898383216897045,
+      "r2": 0.8090561908460328,
+      "picp": 1.0,
+      "mean_interval_width": 3.8884977623681554,
+      "mae_ci95": [
+        0.5587515771389008,
+        1.0023671627044672
+      ],
+      "rmse_ci95": [
+        0.6496315288654443,
+        1.1382889837561965
+      ],
+      "r2_ci95": [
+        0.6693223953187661,
+        0.8797778958090353
+      ],
+      "picp_ci95": [
+        1.0,
+        1.0
+      ],
+      "bootstrap_n_resamples": 2000,
+      "bootstrap_seed": 42
+    }
+  },
+  "conformal": {
+    "q": "inf",
+    "cal_picp": 0.6875,
+    "cal_picp_recal": 1.0,
+    "test_metrics": {
+      "N": 16,
+      "mae": 0.7703704833984375,
+      "rmse": 0.898383216897045,
+      "r2": 0.8090561908460328,
+      "picp": 1.0,
+      "mean_interval_width": Infinity,
+      "mae_ci95": [
+        0.5587515771389008,
+        1.0023671627044672
+      ],
+      "rmse_ci95": [
+        0.6496315288654443,
+        1.1382889837561965
+      ],
+      "r2_ci95": [
+        0.6693223953187661,
+        0.8797778958090353
+      ],
+      "picp_ci95": [
+        1.0,
+        1.0
+      ],
+      "bootstrap_n_resamples": 2000,
+      "bootstrap_seed": 42
+    },
+    "note": "Not defined (n_cal too small for target alpha)"
+  }
+}

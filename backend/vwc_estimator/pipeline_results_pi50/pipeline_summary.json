@@ -1,0 +1,78 @@
+{
+  "pipeline_info": {
+    "version": "1.0.0",
+    "timestamp": "2026-06-04T17:33:14.231372",
+    "seed": 42,
+    "train_split": 0.9
+  },
+  "configuration": {
+    "baseline_steps": 10000,
+    "full_steps": 10000,
+    "differential_steps": 6000,
+    "vwc_steps": 4000,
+    "learning_rate": 0.004,
+    "mcmc_enabled": true,
+    "mcmc_samples": 2000
+  },
+  "results": {
+    "b3_stage2_rssi": {
+      "completed": true,
+      "file": "pipeline_results_pi50/regular_model/02_full_regression/b3_calibration_report_rssi.json",
+      "n_cal": 32,
+      "n_test": 32,
+      "target_coverage_pct": 95.0,
+      "raw_picp_test": 0.65625,
+      "raw_mae_test": 3.896624803543091,
+      "variance_s_scale": 2.249669417048991,
+      "variance_picp_test": 0.96875,
+      "conformal_q": 4.430459673926646,
+      "conformal_picp_test": 0.96875
+    },
+    "b3_vwc": {
+      "completed": true,
+      "file": "pipeline_results_pi50/regular_model/03_vwc_estimator/b3_calibration_report_vwc.json",
+      "n_cal": 32,
+      "n_test": 32,
+      "target_coverage_pct": 95.0,
+      "raw_picp_test": 0.75,
+      "raw_mae_test": 0.8024507611989975,
+      "variance_s_scale": 5.677740258647502,
+      "variance_picp_test": 1.0,
+      "conformal_q": 11.304190269075368,
+      "conformal_picp_test": 1.0
+    },
+    "baseline": {
+      "completed": false,
+      "error": "Results file not found"
+    },
+    "full_regression": {
+      "completed": false,
+      "error": "Results file not found"
+    },
+    "regular_vwc": {
+      "completed": true,
+      "file": "pipeline_results_pi50/regular_model/03_vwc_estimator/run_summary_comprehensive.json"
+    },
+    "regular_test": {
+      "completed": true,
+      "file": "pipeline_results_pi50/regular_model/03_vwc_estimator/test_evaluation.json"
+    },
+    "differential_dry": {
+      "completed": false,
+      "error": "Results file not found"
+    },
+    "differential_wet": {
+      "completed": false,
+      "error": "Results file not found"
+    },
+    "differential_vwc": {
+      "completed": false,
+      "error": "Results file not found"
+    },
+    "differential_test": {
+      "completed": false,
+      "error": "Results file not found"
+    }
+  },
+  "comparison": {}
+}

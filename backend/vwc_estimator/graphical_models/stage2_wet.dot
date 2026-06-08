@@ -1,0 +1,42 @@
+digraph {
+	beta [label=beta fillcolor=white shape=ellipse style=filled]
+	L_pol [label=L_pol fillcolor=white shape=ellipse style=filled]
+	alpha_dry [label=alpha_dry fillcolor=white shape=ellipse style=filled]
+	mu_GTX [label=mu_GTX fillcolor=white shape=ellipse style=filled]
+	sigma_GTX [label=sigma_GTX fillcolor=white shape=ellipse style=filled]
+	mu_CL [label=mu_CL fillcolor=white shape=ellipse style=filled]
+	sigma_CL [label=sigma_CL fillcolor=white shape=ellipse style=filled]
+	mu_RCS [label=mu_RCS fillcolor=white shape=ellipse style=filled]
+	sigma_RCS [label=sigma_RCS fillcolor=white shape=ellipse style=filled]
+	sigma_rx [label=sigma_rx fillcolor=white shape=ellipse style=filled]
+	delta_alpha_direct [label=delta_alpha_direct fillcolor=gray shape=ellipse style="filled,dashed"]
+	unique_vwc [label=unique_vwc fillcolor=gray shape=ellipse style="filled,dashed"]
+	vwc_indices [label=vwc_indices fillcolor=gray shape=ellipse style="filled,dashed"]
+	subgraph cluster_tag_plate {
+		label=tag_plate labeljust=r labelloc=b
+		RCS_tag [label=RCS_tag fillcolor=white shape=ellipse style=filled]
+	}
+	subgraph cluster_tx_ant_plate {
+		label=tx_ant_plate labeljust=r labelloc=b
+		G_TX [label=G_TX fillcolor=white shape=ellipse style=filled]
+		C_TX [label=C_TX fillcolor=white shape=ellipse style=filled]
+	}
+	subgraph cluster_vwc_levels_plate {
+		label=vwc_levels_plate labeljust=r labelloc=b
+		delta_alpha_per_vwc [label=delta_alpha_per_vwc fillcolor=white shape=ellipse style=filled]
+	}
+	subgraph cluster_data_plate {
+		label=data_plate labeljust=r labelloc=b
+		obs [label=obs fillcolor=gray shape=ellipse style=filled]
+	}
+	delta_alpha_per_vwc -> delta_alpha_direct
+	beta -> obs
+	L_pol -> obs
+	alpha_dry -> obs
+	RCS_tag -> obs
+	G_TX -> obs
+	C_TX -> obs
+	sigma_rx -> obs
+	delta_alpha_per_vwc -> obs
+	distribution_description_node [label="beta ~ Normal\lL_pol ~ Normal\lalpha_dry ~ HalfNormal\lmu_GTX ~ Normal\lsigma_GTX ~ HalfNormal\lmu_CL ~ Normal\lsigma_CL ~ HalfNormal\lmu_RCS ~ Normal\lsigma_RCS ~ HalfNormal\lRCS_tag ~ Normal\lG_TX ~ Normal\lC_TX ~ Normal\lsigma_rx ~ HalfNormal\ldelta_alpha_per_vwc ~ HalfNormal\ldelta_alpha_direct ~ Deterministic\lunique_vwc ~ Deterministic\lvwc_indices ~ Deterministic\lobs ~ Normal\l" shape=plaintext]
+}

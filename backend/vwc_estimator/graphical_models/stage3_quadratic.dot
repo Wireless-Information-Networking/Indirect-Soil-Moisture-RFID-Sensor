@@ -1,0 +1,17 @@
+digraph {
+	a0 [label=a0 fillcolor=white shape=ellipse style=filled]
+	a1 [label=a1 fillcolor=white shape=ellipse style=filled]
+	a2_raw [label=a2_raw fillcolor=white shape=ellipse style=filled]
+	a2 [label=a2 fillcolor=gray shape=ellipse style="filled,dashed"]
+	obs_noise_scale [label=obs_noise_scale fillcolor=white shape=ellipse style=filled]
+	subgraph cluster_data {
+		label=data labeljust=r labelloc=b
+		alpha_wet [label=alpha_wet fillcolor=gray shape=ellipse style=filled]
+	}
+	a2_raw -> a2
+	a0 -> alpha_wet
+	a1 -> alpha_wet
+	a2_raw -> alpha_wet
+	obs_noise_scale -> alpha_wet
+	distribution_description_node [label="a0 ~ Normal\la1 ~ LogNormal\la2_raw ~ Normal\la2 ~ Deterministic\lobs_noise_scale ~ HalfNormal\lalpha_wet ~ Normal\l" shape=plaintext]
+}
